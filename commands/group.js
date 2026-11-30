@@ -597,7 +597,7 @@ module.exports = [
   },
   {
     name: 'points', aliases: ['mypoints'], category: 'Group',
-    desc: 'Apne points dekho (group me active rehne par milte hain)', usage: '.points',
+    desc: 'Apne aaj ke points dekho (points roz reset hote hain)', usage: '.points',
     groupOnly: true,
     run: async (ctx) => {
       const { chatId, sender, msg, store, reply } = ctx;
@@ -607,27 +607,38 @@ module.exports = [
       let foundKey = pk.key;
       let rec = foundKey ? pMap.get(foundKey) : null;
       if (!rec && pk.lidDigits) { rec = pMap.get(pk.lidDigits); if (rec) foundKey = pk.lidDigits; }
-      if (!rec || !rec.p) { await reply('🏆 Tumhare abhi 0 points hain. Group me message karo, points kamao!'); return; }
-      const sorted = [...pMap.entries()].sort((a, b) => (b[1].p || 0) - (a[1].p || 0));
+      // Points ka hisaab ROZ ka hai (user ka niyam, 2026-11-30): sirf AAJ ki
+      // ginati chalegi — kal wala dayP aaj nahi gina jayega.
+      const dNow = new Date(Date.now() + 5.5 * 3600 * 1000);
+      const todayStr = dNow.getUTCFullYear() + '-' + String(dNow.getUTCMonth() + 1).padStart(2, '0') + '-' + String(dNow.getUTCDate()).padStart(2, '0');
+      const myDayP = rec && rec.day === todayStr ? (rec.dayP || 0) : 0;
+      if (!rec || !myDayP) { await reply('🏆 Aaj tumhare abhi 0 points hain. Group me message karo, aaj ke points kamao! (Points roz reset hote hain)'); return; }
+      const sorted = [...pMap.entries()].filter(([, v]) => v && v.day === todayStr && (v.dayP || 0) > 0).sort((a, b) => (b[1].dayP || 0) - (a[1].dayP || 0));
       const rank = sorted.findIndex(([k]) => k === foundKey) + 1;
-      await reply(`🏆 Tumhare points: *${rec.p}*\n📊 Is group me tumhari rank: *#${rank}* (kul ${sorted.length} members me)\nAaj ke points: ${rec.dayP || 0} — .top se leaderboard dekho!`);
+      await reply(`🏆 Tumhare aaj ke points: *${myDayP}*\n📊 Aaj ki rank: *#${rank}* (aaj kul ${sorted.length} active members me)\n💡 Points roz raat 12 baje reset hote hain — .top se aaj ka leaderboard dekho!`);
     }
   },
   {
     name: 'top', aliases: ['leaderboard', 'top10'], category: 'Group',
-    desc: 'Group ke top 10 sabse zyada points wale members', usage: '.top',
+    desc: 'Aaj ke top 10 sabse active members (leaderboard roz reset hota hai)', usage: '.top',
     groupOnly: true,
     run: async (ctx) => {
       const { chatId, store, reply } = ctx;
       const pMap = await KV.loadPoints(chatId);
-      const sorted = [...pMap.entries()].filter(([, v]) => v && v.p > 0).sort((a, b) => b[1].p - a[1].p).slice(0, 10);
-      if (!sorted.length) { await reply('🏆 Abhi tak kisi ke points nahi bane. Pehle message karo aur points kamao!'); return; }
+      // Leaderboard sirf AAJ ka (user ka niyam, 2026-11-30): kal/purani ginati
+      // isme nahi chalegi — roz raat 12 baje (IST) list khud reset ho jati hai,
+      // kyunki sirf wahi entries ginti hain jinki day aaj ki date hai.
+      const dNow = new Date(Date.now() + 5.5 * 3600 * 1000);
+      const todayStr = dNow.getUTCFullYear() + '-' + String(dNow.getUTCMonth() + 1).padStart(2, '0') + '-' + String(dNow.getUTCDate()).padStart(2, '0');
+      const dateDisp = String(dNow.getUTCDate()).padStart(2, '0') + '-' + String(dNow.getUTCMonth() + 1).padStart(2, '0') + '-' + dNow.getUTCFullYear();
+      const sorted = [...pMap.entries()].filter(([, v]) => v && v.day === todayStr && (v.dayP || 0) > 0).sort((a, b) => (b[1].dayP || 0) - (a[1].dayP || 0)).slice(0, 10);
+      if (!sorted.length) { await reply('🏆 Aaj abhi tak kisi ke points nahi bane. Pehle message karo aur aaj ke points kamao!'); return; }
       // Display hamesha ASLI number se (koi purani LID-key bachi ho to mapping se number dikhao)
       const disp = (k) => (store.lidToPhone && store.lidToPhone.get(k)) || k;
       const medals = ['🥇', '🥈', '🥉'];
-      const lines = sorted.map(([k, v], i) => `${medals[i] || (i + 1) + '.'} @${disp(k)} — *${v.p}* points`);
+      const lines = sorted.map(([k, v], i) => `${medals[i] || (i + 1) + '.'} @${disp(k)} — *${v.dayP}* points`);
       await ctx.sock.sendMessage(chatId, {
-        text: `🏆 *Group Leaderboard — Top ${sorted.length}*\n\n${lines.join('\n')}\n\nGroup me active raho, points bhadhao! 💪`,
+        text: `🏆 *Aaj ke Top ${sorted.length} — ${dateDisp}*\n\n${lines.join('\n')}\n\nYe list sirf AAJ ki activity ki hai — roz raat 12 baje reset ho jati hai. Kal phir se mauka hai! 💪`,
         mentions: sorted.map(([k]) => disp(k) + '@s.whatsapp.net'),
       }).catch(async () => { await reply(lines.join('\n')); });
     }
