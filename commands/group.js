@@ -114,30 +114,74 @@ module.exports = [
   },
   {
     name: 'add', aliases: [], category: 'Group',
-    desc: 'Naye member ko group me add karo', usage: '.add <number> [number...]',
+    desc: 'Naye member ko group me add karo (privacy band ho to invite link DM jata hai)', usage: '.add <number> [number...]',
     groupOnly: true, adminOnly: true,
     run: async (ctx) => {
       const { sock, args, chatId, reply } = ctx;
-      const jids = args.filter(a => /^\d+$/.test(a)).map(n => n + '@s.whatsapp.net');
-      if (!jids.length) { await reply('❌ Number likho: .add 919876543210'); return; }
+      const nums = args.filter(a => /^\d+$/.test(a));
+      if (!nums.length) { await reply('❌ Number likho: .add 919876543210'); return; }
+      const jids = nums.map(n => n + '@s.whatsapp.net');
+      let res;
       try {
-        await sock.groupParticipantsUpdate(chatId, jids, 'add');
-        await reply('✅ ' + jids.length + ' member add kar diye!');
-      } catch (e) { await reply('❌ Add nahi ho paya. Bot ko admin banao pehle!'); }
+        res = await sock.groupParticipantsUpdate(chatId, jids, 'add');
+      } catch (e) { await reply('❌ Add nahi ho paya. Bot group admin hai na? Phir se try karo.'); return; }
+      // WhatsApp har number ka alag status deta hai — purana code bina check
+      // kiye ✅ bol deta tha, isliye 'show hota tha lekin add nahi hota tha'
+      // (user ki report, 2026-11-30). Ab har number ki ASLI report milegi.
+      const lines = [];
+      let inviteCode = null;
+      for (let i = 0; i < jids.length; i++) {
+        const st = String((res && res[i] && res[i].status) || '');
+        const num = nums[i];
+        if (st === '200') lines.push(`✅ +${num} — group me add ho gaya`);
+        else if (st === '409') lines.push(`ℹ️ +${num} — pehle se hi group me hai`);
+        else if (st === '403') {
+          // Privacy band hai ya banda haal hi me group chhod kar gaya tha —
+          // direct add mumkin nahi, invite link DM kar do
+          try {
+            if (!inviteCode) inviteCode = await sock.groupInviteCode(chatId);
+            await sock.sendMessage(jids[i], { text: `Namaste! 🙏 Aapko ek WhatsApp group me bulaya gaya hai, lekin aapki privacy setting ki wajah se direct add nahi ho paya.\n\nIs link se khud join kar lo:\nhttps://chat.whatsapp.com/${inviteCode}\n\n— its Mahtab Bot` });
+            lines.push(`🔗 +${num} — direct add nahi hua (privacy), invite link DM kar diya hai`);
+          } catch { lines.push(`⚠️ +${num} — direct add nahi hua (privacy) aur invite DM bhi nahi gaya`); }
+        }
+        else if (st === '404') lines.push(`❌ +${num} — ye number WhatsApp par nahi hai`);
+        else lines.push(`⚠️ +${num} — add nahi hua (status: ${st || 'unknown'})`);
+      }
+      await reply(lines.join('\n'));
     }
   },
   {
     name: 'invite', aliases: [], category: 'Group',
-    desc: 'Number se member ko invite karo', usage: '.invite <number> [number...]',
+    desc: 'Number se member ko invite karo (privacy band ho to invite link DM jata hai)', usage: '.invite <number> [number...]',
     groupOnly: true, adminOnly: true,
     run: async (ctx) => {
       const { sock, args, chatId, reply } = ctx;
-      const jids = args.filter(a => /^\d+$/.test(a)).map(n => n + '@s.whatsapp.net');
-      if (!jids.length) { await reply('❌ Number likho: .invite 919876543210'); return; }
+      const nums = args.filter(a => /^\d+$/.test(a));
+      if (!nums.length) { await reply('❌ Number likho: .invite 919876543210'); return; }
+      const jids = nums.map(n => n + '@s.whatsapp.net');
+      let res;
       try {
-        await sock.groupParticipantsUpdate(chatId, jids, 'add');
-        await reply('✅ ' + jids.length + ' member invite kar diye!');
-      } catch (e) { await reply('❌ Invite nahi ho paya. Bot ko admin banao pehle!'); }
+        res = await sock.groupParticipantsUpdate(chatId, jids, 'add');
+      } catch (e) { await reply('❌ Invite nahi ho paya. Bot group admin hai na? Phir se try karo.'); return; }
+      // .add ki tarah hi asli status report (bina check kiye ✅ wala purana bug fix)
+      const lines = [];
+      let inviteCode = null;
+      for (let i = 0; i < jids.length; i++) {
+        const st = String((res && res[i] && res[i].status) || '');
+        const num = nums[i];
+        if (st === '200') lines.push(`✅ +${num} — group me add ho gaya`);
+        else if (st === '409') lines.push(`ℹ️ +${num} — pehle se hi group me hai`);
+        else if (st === '403') {
+          try {
+            if (!inviteCode) inviteCode = await sock.groupInviteCode(chatId);
+            await sock.sendMessage(jids[i], { text: `Namaste! 🙏 Aapko ek WhatsApp group me bulaya gaya hai, lekin aapki privacy setting ki wajah se direct add nahi ho paya.\n\nIs link se khud join kar lo:\nhttps://chat.whatsapp.com/${inviteCode}\n\n— its Mahtab Bot` });
+            lines.push(`🔗 +${num} — direct add nahi hua (privacy), invite link DM kar diya hai`);
+          } catch { lines.push(`⚠️ +${num} — direct add nahi hua (privacy) aur invite DM bhi nahi gaya`); }
+        }
+        else if (st === '404') lines.push(`❌ +${num} — ye number WhatsApp par nahi hai`);
+        else lines.push(`⚠️ +${num} — add nahi hua (status: ${st || 'unknown'})`);
+      }
+      await reply(lines.join('\n'));
     }
   },
   {
