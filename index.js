@@ -4,6 +4,7 @@ const {
   useMultiFileAuthState,
   DisconnectReason,
   fetchLatestBaileysVersion,
+  fetchLatestWaWebVersion,
   jidNormalizedUser,
 } = require('@whiskeysockets/baileys');
 const pino = require('pino');
@@ -1057,7 +1058,21 @@ async function startSock() {
   } else {
     ({ state, saveCreds } = await useMultiFileAuthState(config.sessionDir));
   }
-  const { version } = await fetchLatestBaileysVersion();
+  // WhatsApp ka version gate: Baileys ki pinned version aksar peeche reh
+  // jati hai aur server purane version ko 405 (Connection Failure) se rok
+  // deta hai — 2026-12-01 subah bot isi loop me fansa tha (Baileys pinned
+  // 2.3000.1043857760 jabki asli current 2.3000.1056643362 tha). Isliye
+  // pehle ASLI current version web.whatsapp.com se lo; wo fail ho tabhi
+  // Baileys wali pinned version par giro.
+  let version = null;
+  try {
+    const wv = await fetchLatestWaWebVersion();
+    if (wv && wv.version && wv.isLatest !== false) version = wv.version;
+  } catch { /* neeche fallback hai */ }
+  if (!version) {
+    try { ({ version } = await fetchLatestBaileysVersion()); } catch { /* makeWASocket apni default legi */ }
+  }
+  if (version) console.log('🔢 WhatsApp version:', version.join('.'));
 
   const sock = makeWASocket({
     version,
