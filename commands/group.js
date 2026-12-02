@@ -641,8 +641,9 @@ module.exports = [
   },
   {
     name: 'points', aliases: ['mypoints'], category: 'Group',
-    desc: 'Apne aaj ke points dekho (points roz reset hote hain)', usage: '.points',
-    groupOnly: true,
+    desc: 'Aaj ke points dekho — sirf admin (points roz reset hote hain)', usage: '.points',
+    groupOnly: true, adminOnly: true,
+    adminDenyText: 'Naa kare janab, ye system sirf *its Mahtab* ke liye bana hua hai',
     run: async (ctx) => {
       const { chatId, sender, msg, store, reply } = ctx;
       const pMap = await KV.loadPoints(chatId);
@@ -664,8 +665,9 @@ module.exports = [
   },
   {
     name: 'top', aliases: ['leaderboard', 'top10'], category: 'Group',
-    desc: 'Aaj ke top 10 sabse active members (leaderboard roz reset hota hai)', usage: '.top',
-    groupOnly: true,
+    desc: 'Aaj ke top 10 sabse active members — sirf admin (leaderboard roz reset hota hai)', usage: '.top',
+    groupOnly: true, adminOnly: true,
+    adminDenyText: 'Naa kare janab, ye system sirf *its Mahtab* ke liye bana hua hai',
     run: async (ctx) => {
       const { chatId, store, reply } = ctx;
       const pMap = await KV.loadPoints(chatId);

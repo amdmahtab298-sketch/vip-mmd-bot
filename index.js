@@ -1004,7 +1004,9 @@ async function handleOne(sock, msg) {
     // Admin commands: group admin/owner (superadmin) ke alawa BOT OWNER bhi chala
     // sakta hai — chahe wo us group me admin ho ya na ho (user ka order, 2026-10-31).
     if (cmd.adminOnly && !isOwnerMsg(sock, msg, sender) && !(await H.isGroupAdmin(sock, chatId, sender))) {
-      await H.sendText(sock, chatId, '👮 Ye command sirf group admin chala sakte hain.', msg);
+      // Kuch commands ka apna inkaar-message hota hai (cmd.adminDenyText) —
+      // jaise .top/.points par user ka rakha hua 'Naa kare janab...' wala.
+      await H.sendText(sock, chatId, cmd.adminDenyText || '👮 Ye command sirf group admin chala sakte hain.', msg);
       return;
     }
 
