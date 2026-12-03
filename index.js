@@ -785,7 +785,13 @@ async function handleOne(sock, msg) {
           if (msg.pushName) rec.name = msg.pushName;
           const todayStr = istDateStr();
           if (rec.day !== todayStr) { rec.day = todayStr; rec.dayP = 0; }
-          if (nowP - (rec.last || 0) >= 5000) {
+          // Points ab dheere badhenge (user ka order 2026-12-03): counted
+          // message ke beech kam se kam 30 second ka gap (pehle 5s tha);
+          // din ke 25 points ke baad gap 90 second — leaderboard par grind
+          // karna sach me mushkil. Koi notice/message nahi jata, isliye
+          // members ko pata nahi chalta; bas points jaldi nahi badhte.
+          const earnGap = rec.dayP >= 25 ? 90000 : 30000;
+          if (nowP - (rec.last || 0) >= earnGap) {
             rec.last = nowP;
             rec.p += 1;
             rec.dayP += 1;
