@@ -1,6 +1,41 @@
 // Extras — crowd-pleaser features: autosticker, view-once saver, auto-react, status saver.
 const { apiGetBuffer } = require('../lib/api');
 const H = require('../lib/helpers');
+const config = require('../config');
+
+// View-once reveal — EK hi rasta .vv aur .viewonce dono ke liye.
+// (1) Download hamesha ASLI quoted message ki key se hota hai — purana code
+//     .vv command wali key bhejta tha, isiliye download fail ho jata tha.
+// (2) Media SIRF owner ke apne number ke DM me jata hai — group me publicly
+//     bhejne wala system khatam (user ka order 2026-12-03). Group me sirf
+//     ek chhota sa confirmation text jata hai.
+async function revealViewOnce(ctx) {
+  try {
+    const qm = H.getQuotedMessage(ctx.msg);
+    if (!qm) return ctx.reply('👁️ Kisi view-once photo/video pe reply karke .vv likho.');
+    const mtype = H.mediaType(qm);
+    if (mtype !== 'image' && mtype !== 'video') return ctx.reply('👁️ Ye view-once photo/video nahi lagta.');
+    const inner = H.unwrap(ctx.msg);
+    const c = inner?.extendedTextMessage?.contextInfo || inner?.imageMessage?.contextInfo || inner?.videoMessage?.contextInfo;
+    const qkey = c?.stanzaId
+      ? { remoteJid: ctx.chatId, id: c.stanzaId, participant: c.participant, fromMe: false }
+      : ctx.msg.key;
+    const buf = await H.downloadRaw(ctx.sock, { key: qkey, message: qm });
+    if (!buf) return ctx.reply('❌ Download fail ho gaya. Dobara try karo.');
+    const ownerJid = config.ownerNumber + '@s.whatsapp.net';
+    let cap = '👁️ View-once revealed!';
+    if (ctx.chatId.endsWith('@g.us') && c?.participant) {
+      let num = String(c.participant).replace(/\D/g, '');
+      if (String(c.participant).endsWith('@lid')) num = ctx.store.lidToPhone.get(num) || '';
+      if (num) cap += `\n📤 Bhejne wala: +${num}`;
+    }
+    if (mtype === 'image') await H.sendImage(ctx.sock, ownerJid, buf, cap);
+    else await H.sendVideo(ctx.sock, ownerJid, buf, cap);
+    if (ctx.chatId !== ownerJid) {
+      await ctx.reply('📩 Ho gaya — media owner ke DM me bhej diya hai. (Group me publicly nahi bheja jata.)');
+    }
+  } catch { ctx.reply('❌ Kuch gadbad ho gayi.'); }
+}
 
 const onOff = (set, chatId, arg) => {
   if (arg === 'on') { set.add(chatId); return 'ON'; }
@@ -31,36 +66,14 @@ module.exports = [
   },
   {
     name: 'vv', aliases: [], category: 'Extras',
-    desc: 'View-once photo/video ko normal bana ke wapas bhejo',
+    desc: 'View-once photo/video khol ke owner ke DM me bhejo (group me nahi jata)',
     usage: '.vv (view-once pe reply karke)',
-    run: async (ctx) => {
-      try {
-        const qm = H.getQuotedMessage(ctx.msg);
-        if (!qm) return ctx.reply('👁️ Kisi view-once photo/video pe reply karke .vv likho.');
-        const mtype = H.mediaType(qm);
-        if (mtype !== 'image' && mtype !== 'video') return ctx.reply('👁️ Ye view-once photo/video nahi lagta.');
-        const buf = await H.downloadRaw(ctx.sock, { key: ctx.msg.key, message: qm });
-        if (!buf) return ctx.reply('❌ Download fail ho gaya. Dobara try karo.');
-        if (mtype === 'image') await H.sendImage(ctx.sock, ctx.chatId, buf, '👁️ View-once revealed!', ctx.msg);
-        else await H.sendVideo(ctx.sock, ctx.chatId, buf, '👁️ View-once revealed!', ctx.msg);
-      } catch { ctx.reply('❌ Kuch gadbad ho gayi.'); }
-    },
+    run: async (ctx) => { await revealViewOnce(ctx); },
   },
   {
     name: 'viewonce', aliases: [], category: 'Extras',
-    desc: 'View-once reveal (vv jaisa)', usage: '.viewonce (view-once pe reply karke)',
-    run: async (ctx) => {
-      try {
-        const qm = H.getQuotedMessage(ctx.msg);
-        if (!qm) return ctx.reply('👁️ Kisi view-once photo/video pe reply karke .viewonce likho.');
-        const mtype = H.mediaType(qm);
-        if (mtype !== 'image' && mtype !== 'video') return ctx.reply('👁️ Ye view-once photo/video nahi lagta.');
-        const buf = await H.downloadRaw(ctx.sock, { key: ctx.msg.key, message: qm });
-        if (!buf) return ctx.reply('❌ Download fail ho gaya. Dobara try karo.');
-        if (mtype === 'image') await H.sendImage(ctx.sock, ctx.chatId, buf, '👁️ View-once revealed!', ctx.msg);
-        else await H.sendVideo(ctx.sock, ctx.chatId, buf, '👁️ View-once revealed!', ctx.msg);
-      } catch { ctx.reply('❌ Kuch gadbad ho gayi.'); }
-    },
+    desc: 'View-once reveal (vv jaisa) — media owner ke DM me jata hai', usage: '.viewonce (view-once pe reply karke)',
+    run: async (ctx) => { await revealViewOnce(ctx); },
   },
   {
     name: 'save', aliases: [], category: 'Extras',
