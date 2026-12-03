@@ -784,17 +784,19 @@ async function handleOne(sock, msg) {
           if (!rec) { rec = { p: 0, name: '', day: '', dayP: 0, last: 0 }; pMap.set(pk.key, rec); }
           if (msg.pushName) rec.name = msg.pushName;
           const todayStr = istDateStr();
-          if (rec.day !== todayStr) { rec.day = todayStr; rec.dayP = 0; }
-          // Points ab dheere badhenge (user ka order 2026-12-03): counted
-          // message ke beech kam se kam 30 second ka gap (pehle 5s tha);
-          // din ke 25 points ke baad gap 90 second — leaderboard par grind
-          // karna sach me mushkil. Koi notice/message nahi jata, isliye
-          // members ko pata nahi chalta; bas points jaldi nahi badhte.
-          const earnGap = rec.dayP >= 25 ? 90000 : 30000;
+          if (rec.day !== todayStr) { rec.day = todayStr; rec.dayP = 0; rec.peak = 0; rec.decSteps = 0; }
+          // Points dheere badhenge (user ka order 2026-12-03, aur hard kiya
+          // gaya): counted message ke beech kam se kam 45 second ka gap;
+          // din ke 20 points ke baad gap 120 second (2 min) — grind sach me
+          // mushkil. Koi notice/message nahi jata; bas points jaldi nahi
+          // badhte. peak = aaj ka sabse zyada score (decay ke floor ke liye).
+          const earnGap = rec.dayP >= 20 ? 120000 : 45000;
           if (nowP - (rec.last || 0) >= earnGap) {
             rec.last = nowP;
             rec.p += 1;
             rec.dayP += 1;
+            if (rec.dayP > (rec.peak || 0)) rec.peak = rec.dayP;
+            rec.decSteps = 0;
             store.pointsDirty.add(chatId);
           }
         }
@@ -1564,10 +1566,42 @@ async function repairIdentities(sock) {
   }
 }
 
+// ---- Points decay (user ka order 2026-12-03): jo member regular nahi
+// rehta, uske AAJ ke points dheere-dheere ghat-te hain — aakhri point ke
+// baad pehle 1 ghante koi katauti nahi, uske baad har 30 minute me −1.
+// Lekin din ke peak score ke 25% se neeche kabhi nahi jata — kuch points
+// hamesha bache rehte hain, pura khatm kabhi nahi hota. Raat 12 baje
+// daily reset to waise hi hota hai. (decSteps = is khamoshi me kitni
+// katauti lag chuki, taaki restart par dohri katauti na lage.)
+function pointsDecaySweep() {
+  const nowMs = Date.now();
+  const todayStr = istDateStr();
+  const GRACE = 60 * 60 * 1000, STEP = 30 * 60 * 1000;
+  for (const [chatId, pMap] of store.points) {
+    let dirty = false;
+    for (const rec of pMap.values()) {
+      if (!rec || rec.day !== todayStr || !(rec.dayP > 0)) continue;
+      if (rec.peak === undefined || rec.peak === null) rec.peak = rec.dayP;
+      const elapsed = nowMs - (rec.last || nowMs);
+      if (elapsed <= GRACE) continue;
+      const owed = Math.floor((elapsed - GRACE) / STEP);
+      const applied = rec.decSteps || 0;
+      if (owed > applied) {
+        const floor = Math.max(1, Math.floor(rec.peak * 0.25));
+        rec.dayP = Math.max(floor, rec.dayP - (owed - applied));
+        rec.decSteps = owed;
+        dirty = true;
+      }
+    }
+    if (dirty) store.pointsDirty.add(chatId);
+  }
+}
+
 setInterval(async () => {
   const sock = activeSock;
   if (!sock) return;
   try {
+    try { pointsDecaySweep(); } catch {}
     const now = istNow();
     const hh = now.getUTCHours();
     const mm = now.getUTCMinutes();
