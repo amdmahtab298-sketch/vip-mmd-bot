@@ -43,6 +43,25 @@ const onOff = (set, chatId, arg) => {
   return null;
 };
 
+// ---- Kahani game ke banks (shuruaati lines + titles) ----
+const KAHANI_OPENINGS = [
+  'Ek tha Raja... jo roz Shorts banata tha, lekin views hi nahi aate the.',
+  'Ek chhote se gaon me ek ladka rehta tha — uske paas sirf ek phone tha aur ek bohot bada sapna.',
+  'Aadhi raat ko Bunty ke phone par ek ajeeb sa notification aaya, aur phir jo hua...',
+  'Ek baar ek billi ne socha — bohot ho gaya, ab main hi is ghar ki malik hoon.',
+  'Sharma ji ke bete ne subah uth kar aaina dekha aur zor se chillaya...',
+  'Ek auto wala tha, jo har savari ko ek raaz ki baat batata tha.',
+  'Chand par rehne wale ek chuhe ne dharti par aane ka faisla kiya.',
+  'Ek din group ke sabse chup rehne wale member ne achanak ek message bheja...',
+  'Purani haweli ke band darwaze ke peeche se roz raat ko hasne ki awaaz aati thi.',
+  'Ek machhli ne talab se bahar jhank kar dekha aur boli — ye duniya to bohot badi hai!',
+];
+const KAHANI_TITLES = [
+  'Maha Pagal Kahani', 'Kahani Kuch Pagalon Ki', 'Adhoori Kahani, Poori Masti',
+  'Wah! Kya Kahani Hai', 'Kahani Me Twist Hi Twist', 'Group Ki Maha Rachna',
+  'Ek Thi Pagalpanti', 'Sau Chuhe Kha Kar Billi Chali Haj Ko',
+];
+
 module.exports = [
   {
     name: 'autosticker', aliases: [], category: 'Extras',
@@ -74,6 +93,34 @@ module.exports = [
     name: 'viewonce', aliases: [], category: 'Extras',
     desc: 'View-once reveal (vv jaisa) — media owner ke DM me jata hai', usage: '.viewonce (view-once pe reply karke)',
     run: async (ctx) => { await revealViewOnce(ctx); },
+  },
+  {
+    name: 'kahani', aliases: ['story'], category: 'Extras',
+    desc: 'Group kahani game — sab mil kar ek pagal kahani banao', usage: '.kahani (shuru) | .kahani end (khatm)',
+    groupOnly: true,
+    run: async (ctx) => {
+      const { chatId, store, sender, reply } = ctx;
+      const arg = (ctx.args[0] || '').toLowerCase();
+      let game = store.kahaniGames.get(chatId);
+      if (game && Date.now() - game.lastAt > 3 * 60 * 1000) { store.kahaniGames.delete(chatId); game = null; }
+      if (arg === 'end' || arg === 'stop' || arg === 'band') {
+        if (!game) return reply('📖 Abhi koi kahani chal hi nahi rahi. Shuru karne ke liye: .kahani');
+        if (game.lines.length < 3) return reply('📖 Kahani abhi bohot chhoti hai — kam se kam 2 member-lines to hone do, phir end karna!');
+        const mine = sender === game.startedBy;
+        const owner = String(sender).replace(/\D/g, '') === config.ownerNumber;
+        const admin = mine || owner ? false : await H.isGroupAdmin(ctx.sock, chatId, sender).catch(() => false);
+        if (!mine && !owner && !admin) return reply('📖 Kahani wahi khatm kar sakta hai jisne shuru ki thi, ya koi admin. Tum apni line jodte raho! ✍️');
+        store.kahaniGames.delete(chatId);
+        return reply(H.formatKahani(game));
+      }
+      if (game) {
+        return reply(`📖 Kahani pehle se chal rahi hai! Abhi tak *${game.lines.length - 1}* lines jud chuki hain — 15 par poori hogi.\n✍️ Line jodne ke liye bas *aam message* likho (command nahi).\n⏹️ Khatm karne ke liye: .kahani end`);
+      }
+      const opening = KAHANI_OPENINGS[Math.floor(Math.random() * KAHANI_OPENINGS.length)];
+      const title = KAHANI_TITLES[Math.floor(Math.random() * KAHANI_TITLES.length)];
+      store.kahaniGames.set(chatId, { title, lines: [{ name: '🤖 Bot', text: opening }], startedBy: sender, lastAt: Date.now() });
+      return reply(`📖 *KAHANI GAME SHURU!* 🎉\n\nPehli line:\n_"${opening}"_\n\nAb tum sab ki baari — *har koi ek-ek line jodega*, kahani aage badhti jayegi!\n✍️ Line jodne ke liye bas *aam message* likho (koi command nahi)\n🏁 *15 lines* ke baad main poori kahani ek saath sunaoonga\n⏹️ Beech me rokna ho to: .kahani end\n\nTo ho jaye shuru — dusri line koun jodega? 😄`);
+    },
   },
   {
     name: 'save', aliases: [], category: 'Extras',

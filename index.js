@@ -990,6 +990,28 @@ async function handleOne(sock, msg) {
       }
     }
 
+    // ---- Kahani game: game chal raha ho to aam (non-command) message hi
+    // kahani ki agli line hai. 15 member-lines par kahani khud poori hokar
+    // ek saath post ho jati hai; 3 minute khamoshi = game expire. ----
+    if (isGroup && !msg.key.fromMe && text && !text.startsWith(config.prefix)) {
+      try {
+        const kg = store.kahaniGames.get(chatId);
+        if (kg) {
+          if (Date.now() - kg.lastAt > 3 * 60 * 1000) {
+            store.kahaniGames.delete(chatId); // adhoori kahani expire
+          } else if (text.trim().length >= 2) {
+            kg.lines.push({ name: msg.pushName || 'Member', text: text.trim().slice(0, 300) });
+            kg.lastAt = Date.now();
+            await H.react(sock, chatId, msg, '✍️');
+            if (kg.lines.length >= 16) { // 1 bot opening + 15 member lines
+              store.kahaniGames.delete(chatId);
+              await H.sendText(sock, chatId, H.formatKahani(kg));
+            }
+          }
+        }
+      } catch {}
+    }
+
     // ---- command dispatch ----
     if (!text.startsWith(config.prefix)) return;
     const parts = text.slice(config.prefix.length).trim().split(/\s+/);
