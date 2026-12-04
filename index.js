@@ -1012,6 +1012,17 @@ async function handleOne(sock, msg) {
       } catch {}
     }
 
+    // ---- Auto blue-heart: bot ON wale har group me har asli member message
+    // par 💙 reaction (user ka order, 2026-12-04). Bot OFF (.botoff) group me
+    // nahi; bot/owner ke apne (fromMe) message par nahi; reaction/protocol/
+    // system type ke nakli "message" par nahi. Upar ke guard hooks se delete
+    // hue (gaali/flood/banned-sticker) message yahan tak aate hi nahi, to
+    // unpar heart nahi lagega. Await NAHI — reaction background me jayega
+    // taaki commands aur guard ki speed na ghate. ----
+    if (isGroup && !msg.key.fromMe && !store.botOffChats.has(chatId) && H.isContentMessage(msg, text)) {
+      H.react(sock, chatId, msg, '💙').catch(() => {});
+    }
+
     // ---- command dispatch ----
     if (!text.startsWith(config.prefix)) return;
     const parts = text.slice(config.prefix.length).trim().split(/\s+/);
