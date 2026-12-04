@@ -739,6 +739,20 @@ async function handleOne(sock, msg) {
       if (c !== 'boton' && c !== 'botoff' && c !== 'botchalu' && c !== 'botband') return;
     }
 
+    // ---- Auto blue-heart: bot ON wale har group me har asli member message
+    // par 💙 reaction (user ka order, 2026-12-04). Ye hook jaan-boojh kar
+    // SABSE UPAR hai (BOT OFF gate ke turant baad, points/guards se pehle):
+    // pehle ye dispatch se just pehle tha, to points ka DB load aur guard
+    // checks ki deri se heart late lagta tha, aur kuch raaston par (jaise
+    // sticker-filter ka early return) heart lag hi nahi pata tha. Ab koi
+    // check use rok ya slow nahi kar sakta — message aate hi heart jayega.
+    // Bot OFF group me nahi; bot/owner ke apne (fromMe) message par nahi;
+    // reaction/protocol/system type ke nakli "message" par nahi. Await
+    // NAHI — reaction background me jayega taaki pipeline slow na ho. ----
+    if (isGroup && !msg.key.fromMe && !store.botOffChats.has(chatId) && H.isContentMessage(msg, text)) {
+      H.react(sock, chatId, msg, '💙').catch(() => {});
+    }
+
     // ---- hook: view-once saver (DM me bot ko bheja gaya view-once wapas bhejo) ----
     if (isViewOnce(msg) && !isGroup && !text.startsWith(config.prefix)) {
       try {
@@ -1010,17 +1024,6 @@ async function handleOne(sock, msg) {
           }
         }
       } catch {}
-    }
-
-    // ---- Auto blue-heart: bot ON wale har group me har asli member message
-    // par 💙 reaction (user ka order, 2026-12-04). Bot OFF (.botoff) group me
-    // nahi; bot/owner ke apne (fromMe) message par nahi; reaction/protocol/
-    // system type ke nakli "message" par nahi. Upar ke guard hooks se delete
-    // hue (gaali/flood/banned-sticker) message yahan tak aate hi nahi, to
-    // unpar heart nahi lagega. Await NAHI — reaction background me jayega
-    // taaki commands aur guard ki speed na ghate. ----
-    if (isGroup && !msg.key.fromMe && !store.botOffChats.has(chatId) && H.isContentMessage(msg, text)) {
-      H.react(sock, chatId, msg, '💙').catch(() => {});
     }
 
     // ---- command dispatch ----
