@@ -22,6 +22,7 @@ const KV = require('./lib/kv'); // MMD bot ka apna online storage (alag Supabase
 const { useSupabaseAuthState } = require('./lib/supaAuth');
 const { welcomeCard } = require('./lib/card');
 const AI = require('./lib/ai'); // Gemini AI: YouTube quiz + update alerts (key na ho to OFF)
+const GF = require('./lib/gf'); // .gf Virtual Girlfriend system (naam-set, diary, mood, loyalty)
 let supaAuth = null; // DB-backed auth state (logout par clear karne ke liye)
 
 const log = pino({ level: 'silent' });
@@ -992,11 +993,21 @@ async function handleOne(sock, msg) {
       }
     }
 
+    // ---- .gf Virtual Girlfriend hook: naam-set ke prompt ka reply, kisi
+    // GF ke message par reply wali baat-cheet, aur DM ki free chat. Ye hook
+    // its Mahtab AI aur kahani se PEHLE chalta hai taaki GF ko bheja gaya
+    // message un dono me na fas jaye. GF-handled message par aage ke dono
+    // hook skip hote hain (gfHandled). ----
+    let gfHandled = false;
+    try {
+      gfHandled = await GF.handleMessage({ sock, msg, chatId, sender, idKey, text, isGroup });
+    } catch (e) { console.log('gf hook err:', e.message); }
+
     // ---- its Mahtab AI: ON wale group me har aam message ka AI jawab ----
     // (command wale message dispatch sambhalta hai; gaali wale ko jawab nahi —
     // wo upar delete ho chuka hota hai; apne/fromMe message par jawab nahi,
     // warna bot apne hi jawabon se loop me fas jayega)
-    if (isGroup && store.aiMahtabOn.has(chatId) && !msg.key.fromMe) {
+    if (!gfHandled && isGroup && store.aiMahtabOn.has(chatId) && !msg.key.fromMe) {
       if (text && !text.startsWith(config.prefix) && !hasAbuse(text)) {
         queueAiReply(sock, msg, chatId, text).catch(() => {});
       } else if (!text && (msg.message?.stickerMessage || msg.message?.imageMessage || msg.message?.videoMessage)) {
@@ -1007,7 +1018,7 @@ async function handleOne(sock, msg) {
     // ---- Kahani game: game chal raha ho to aam (non-command) message hi
     // kahani ki agli line hai. 15 member-lines par kahani khud poori hokar
     // ek saath post ho jati hai; 3 minute khamoshi = game expire. ----
-    if (isGroup && !msg.key.fromMe && text && !text.startsWith(config.prefix)) {
+    if (!gfHandled && isGroup && !msg.key.fromMe && text && !text.startsWith(config.prefix)) {
       try {
         const kg = store.kahaniGames.get(chatId);
         if (kg) {
