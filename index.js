@@ -1489,7 +1489,8 @@ async function checkYtUpdates(sock) {
   const toSend = fresh.slice(-2); // ek check me zyada se zyada 2 alert (spam rok)
   for (const item of toSend) {
     const summary = await AI.summarizeUpdate(item);
-    const text = `🚨 *YouTube Update!* 📺\n(${item.source})\n\n📌 *${item.title}*${summary ? `\n\n${summary}` : ''}\n\n🔗 ${item.link}`;
+    if (!summary) console.log('📺 YouTube update bina explanation ke ja raha hai (AI + excerpt dono fail):', item.title);
+    const text = AI.formatYtAlert(item, summary);
     for (const chatId of store.ytUpdateOn) {
       if (store.botOffChats.has(chatId)) continue; // bot band group me koi sandesh nahi
       await sock.sendMessage(chatId, { text }).catch(() => {});
