@@ -697,6 +697,33 @@ async function queueAiAbuseCheck(sock, msg, chatId, sender, idKey, text, flags) 
   }
 }
 
+// Owner apne PHONE se GF ko message karta hai (uske message par reply, ya
+// naam lekar bulana) — ye taaza fromMe message aksar 'append' kist me aate
+// hain, aur aam pipeline unhe jaan-boojh kar chhod deti hai (2026-11-27 fix:
+// bot ke khud bheje messages par points/guards/AI na chale). Lekin GF se
+// baat owner ke phone se hi hoti hai — isliye aise group messages SIRF GF
+// system ko diye jate hain. Bot ke khud bheje GF-message gfBotMsgs se andar
+// hi ruk jate hain; baaki pipeline pehle ki tarah in par nahi chalti.
+async function gfLightTouch(sock, msg) {
+  try {
+    if (!msg.message) return;
+    const mid = msg.key && msg.key.id;
+    if (!mid || seenMsgIds.has(mid)) return;
+    seenMsgIds.add(mid);
+    if (seenMsgIds.size > 300) seenMsgIds.delete(seenMsgIds.values().next().value);
+    const chatId = msg.key.remoteJid;
+    if (!chatId || !chatId.endsWith('@g.us')) return; // sirf group
+    if (store.botOffChats.has(chatId)) return;
+    const sender = msg.key.participant ? normJid(msg.key.participant) : normJid(chatId);
+    let idKey = sender;
+    const pk0 = H.pointsKeyFor(msg, sender, store.lidToPhone);
+    if (pk0 && pk0.key) idKey = pk0.key + '@s.whatsapp.net';
+    const text = getText(msg).trim();
+    if (!text || text.startsWith(config.prefix)) return; // command handleOne me jata hai
+    await GF.handleMessage({ sock, msg, chatId, sender, idKey, text, isGroup: true });
+  } catch (e) { console.log('gfLightTouch err:', e.message); }
+}
+
 async function handleOne(sock, msg) {
   try {
     if (!msg.message) return;
@@ -1307,6 +1334,17 @@ async function startSock() {
         console.log(`📥 append kist me ${fresh.length} taaza message — enforcement check ho raha hai`);
         await Promise.allSettled(fresh.map((m) => handleOne(sock, m)));
       }
+      // Owner ke phone wale taaza fromMe aam messages (command nahi) —
+      // aam pipeline me nahi jate, par GF se baat unhi se hoti hai:
+      // sirf GF system ko do (upar wala gfLightTouch dekho).
+      const gfFresh = (upsert.messages || []).filter((m) => {
+        if (!m.key || !m.key.fromMe) return false;
+        const tsRaw = m.messageTimestamp;
+        const ts = typeof tsRaw === 'number' ? tsRaw
+          : (tsRaw && typeof tsRaw.toNumber === 'function' ? tsRaw.toNumber() : parseInt(tsRaw || '0', 10));
+        return !!(ts && (nowSec - ts) < 120);
+      });
+      if (gfFresh.length) await Promise.allSettled(gfFresh.map((m) => gfLightTouch(sock, m)));
     }
   });
 
