@@ -23,6 +23,12 @@ module.exports = [
     cooldownMs: 1000,
     run: async (ctx) => {
       const key = GF.keyFor(ctx);
+      // Single-GF niyam (user ka order, 2026-12-06): group me sirf owner
+      // (its Mahtab) ki GF banegi/active rahegi — member .gf nahi bana sakta.
+      const ownerHere = !!ctx.msg.key.fromMe || GF.isOwnerId(key);
+      if (ctx.isGroup && !ownerHere) {
+        return ctx.reply('💖 Is group me sirf *ek hi GF* hai — *its Mahtab* ki.\nTum usse baat kar sakte ho — bas uske kisi message par *reply* kar do 😊\n(Apni alag GF is group me nahi banegi.)');
+      }
       const profiles = await GF.loadProfiles(ctx.chatId);
       const prof = profiles.get(key);
       const baat = (ctx.text || '').trim();
@@ -84,9 +90,13 @@ module.exports = [
     desc: 'Apni GF ka naam rakho ya badlo', usage: '.gfname <naam>',
     cooldownMs: 1000,
     run: async (ctx) => {
+      const key = GF.keyFor(ctx);
+      const ownerHere = !!ctx.msg.key.fromMe || GF.isOwnerId(key);
+      if (ctx.isGroup && !ownerHere) {
+        return ctx.reply('💖 Is group me GF sirf *its Mahtab* ki hai — naam sirf wahi rakh sakta hai.\nTum usse uske message par *reply* karke baat kar sakte ho 😊');
+      }
       const name = GF.cleanName(ctx.text || '');
       if (!name) return ctx.reply('💖 Usage: .gfname <naam> — naam 1-3 shabd ka rakho (jaise: .gfname Priya)');
-      const key = GF.keyFor(ctx);
       const profiles = await GF.loadProfiles(ctx.chatId);
       let prof = profiles.get(key);
       if (prof) {
