@@ -749,9 +749,13 @@ async function handleOne(sock, msg) {
     // check use rok ya slow nahi kar sakta — message aate hi heart jayega.
     // Bot OFF group me nahi; bot/owner ke apne (fromMe) message par nahi;
     // reaction/protocol/system type ke nakli "message" par nahi. Await
-    // NAHI — reaction background me jayega taaki pipeline slow na ho. ----
+    // NAHI — reaction background me jayega taaki pipeline slow na ho.
+    // KHAS: 2026-12-06 ke liye user ka order — us ek din (IST) BLUE ki jagah
+    // sirf BLACK heart lagega; raat 12 baje ke baad nayi IST date aate hi
+    // khud-ba-khud wapas BLUE ho jayega (date check hai, koi timer nahi). ----
     if (isGroup && !msg.key.fromMe && !store.botOffChats.has(chatId) && H.isContentMessage(msg, text)) {
-      H.react(sock, chatId, msg, '💙').catch(() => {});
+      const heart = istDateStr() === '2026-12-06' ? '🖤' : '💙';
+      H.react(sock, chatId, msg, heart).catch(() => {});
     }
 
     // ---- hook: view-once saver (DM me bot ko bheja gaya view-once wapas bhejo) ----
