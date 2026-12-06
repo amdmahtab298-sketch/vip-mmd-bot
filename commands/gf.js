@@ -23,9 +23,10 @@ module.exports = [
     cooldownMs: 1000,
     run: async (ctx) => {
       const key = GF.keyFor(ctx);
-      // Single-GF niyam (user ka order, 2026-12-06): group me sirf owner
-      // (its Mahtab) ki GF banegi/active rahegi — member .gf nahi bana sakta.
-      const ownerHere = !!ctx.msg.key.fromMe || GF.isOwnerId(key);
+      // Single-GF niyam (user ka order, 2026-12-06): group me sirf group-GF
+      // ke malik (its Mahtab — chahe wo apne jis bhi number se aaye) ki GF
+      // banegi/active rahegi — member .gf nahi bana sakta.
+      const ownerHere = !!ctx.msg.key.fromMe || GF.isOwnerId(key) || (ctx.isGroup && (await GF.groupGfKey(ctx.chatId)) === key);
       if (ctx.isGroup && !ownerHere) {
         return ctx.reply('💖 Is group me sirf *ek hi GF* hai — *its Mahtab* ki.\nTum usse baat kar sakte ho — bas uske kisi message par *reply* kar do 😊\n(Apni alag GF is group me nahi banegi.)');
       }
@@ -91,7 +92,7 @@ module.exports = [
     cooldownMs: 1000,
     run: async (ctx) => {
       const key = GF.keyFor(ctx);
-      const ownerHere = !!ctx.msg.key.fromMe || GF.isOwnerId(key);
+      const ownerHere = !!ctx.msg.key.fromMe || GF.isOwnerId(key) || (ctx.isGroup && (await GF.groupGfKey(ctx.chatId)) === key);
       if (ctx.isGroup && !ownerHere) {
         return ctx.reply('💖 Is group me GF sirf *its Mahtab* ki hai — naam sirf wahi rakh sakta hai.\nTum usse uske message par *reply* karke baat kar sakte ho 😊');
       }
