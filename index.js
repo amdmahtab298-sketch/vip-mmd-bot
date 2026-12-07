@@ -777,11 +777,12 @@ async function handleOne(sock, msg) {
     // Bot OFF group me nahi; bot/owner ke apne (fromMe) message par nahi;
     // reaction/protocol/system type ke nakli "message" par nahi. Await
     // NAHI — reaction background me jayega taaki pipeline slow na ho.
-    // KHAS: 2026-12-06 ke liye user ka order — us ek din (IST) BLUE ki jagah
-    // sirf BLACK heart lagega; raat 12 baje ke baad nayi IST date aate hi
-    // khud-ba-khud wapas BLUE ho jayega (date check hai, koi timer nahi). ----
+    // KHAS: kuch khaas dinon par user ke order se BLUE ki jagah dusra heart
+    // lagta hai (2026-12-06 = BLACK 🖤, 2026-12-07 = RED ❤️). Date IST ki
+    // hoti hai — raat 12 baje nayi date aate hi khud-ba-khud wapas BLUE
+    // ho jayega (date check hai, koi timer nahi). ----
     if (isGroup && !msg.key.fromMe && !store.botOffChats.has(chatId) && H.isContentMessage(msg, text)) {
-      const heart = istDateStr() === '2026-12-06' ? '🖤' : '💙';
+      const heart = { '2026-12-06': '🖤', '2026-12-07': '❤️' }[istDateStr()] || '💙';
       H.react(sock, chatId, msg, heart).catch(() => {});
     }
 
