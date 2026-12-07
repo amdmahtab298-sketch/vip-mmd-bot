@@ -11,22 +11,42 @@ const config = require('../config');
 //     ek chhota sa confirmation text jata hai.
 async function revealViewOnce(ctx) {
   try {
-    const qm = H.getQuotedMessage(ctx.msg);
-    if (!qm) return ctx.reply('👁️ Kisi view-once photo/video pe reply karke .vv likho.');
-    const mtype = H.mediaType(qm);
-    if (mtype !== 'image' && mtype !== 'video') return ctx.reply('👁️ Ye view-once photo/video nahi lagta.');
     const inner = H.unwrap(ctx.msg);
     const c = inner?.extendedTextMessage?.contextInfo || inner?.imageMessage?.contextInfo || inner?.videoMessage?.contextInfo;
-    const qkey = c?.stanzaId
-      ? { remoteJid: ctx.chatId, id: c.stanzaId, participant: c.participant, fromMe: false }
-      : ctx.msg.key;
-    const buf = await H.downloadRaw(ctx.sock, { key: qkey, message: qm });
+    const stanzaId = c?.stanzaId || null;
+    let buf = null, mtype = null, senderPart = c?.participant || null;
+    // (1) PEHLA RASTA — asal message, jo bot ne aate hi pakad liya tha
+    //     (store.voCaptures). Quoted copy me WhatsApp aksar download wali
+    //     jaankari (url/mediaKey) hata deta hai, isliye wahi sabse
+    //     bharosemand hai.
+    const capEntry = stanzaId && ctx.store && ctx.store.voCaptures ? ctx.store.voCaptures.get(stanzaId) : null;
+    if (capEntry && capEntry.msg) {
+      const cInner = H.unwrap(capEntry.msg);
+      const ct = H.mediaType(cInner);
+      if (ct === 'image' || ct === 'video') {
+        mtype = ct;
+        buf = await H.downloadRaw(ctx.sock, capEntry.msg);
+        if (buf) senderPart = capEntry.msg.key.participant || senderPart;
+        else mtype = null;
+      }
+    }
+    // (2) DOOSRA RASTA — quoted copy (purana tareeka, backup ke liye)
+    if (!buf) {
+      const qm = H.getQuotedMessage(ctx.msg);
+      if (!qm) return ctx.reply('👁️ Kisi view-once photo/video pe reply karke .vv likho.');
+      mtype = H.mediaType(qm);
+      if (mtype !== 'image' && mtype !== 'video') return ctx.reply('👁️ Ye view-once photo/video nahi lagta.');
+      const qkey = stanzaId
+        ? { remoteJid: ctx.chatId, id: stanzaId, participant: c.participant, fromMe: false }
+        : ctx.msg.key;
+      buf = await H.downloadRaw(ctx.sock, { key: qkey, message: qm });
+    }
     if (!buf) return ctx.reply('❌ Download fail ho gaya. Dobara try karo.');
     const ownerJid = config.ownerNumber + '@s.whatsapp.net';
     let cap = '👁️ View-once revealed!';
-    if (ctx.chatId.endsWith('@g.us') && c?.participant) {
-      let num = String(c.participant).replace(/\D/g, '');
-      if (String(c.participant).endsWith('@lid')) num = ctx.store.lidToPhone.get(num) || '';
+    if (ctx.chatId.endsWith('@g.us') && senderPart) {
+      let num = String(senderPart).replace(/\D/g, '');
+      if (String(senderPart).endsWith('@lid')) num = (ctx.store.lidToPhone.get(num) || '');
       if (num) cap += `\n📤 Bhejne wala: +${num}`;
     }
     if (mtype === 'image') await H.sendImage(ctx.sock, ownerJid, buf, cap);

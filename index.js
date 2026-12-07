@@ -91,8 +91,7 @@ const allCommands = [];
 function getText(msg) {
   const m = msg.message;
   if (!m) return '';
-  const inner =
-    m.ephemeralMessage?.message || m.viewOnceMessage?.message || m.viewOnceMessageV2?.message || m;
+  const inner = H.unwrapContent(m) || m;
   return (
     inner.conversation ||
     inner.extendedTextMessage?.text ||
@@ -103,9 +102,11 @@ function getText(msg) {
 }
 
 function isViewOnce(msg) {
-  const m = msg.message;
+  const m = msg && msg.message;
   if (!m) return false;
-  return !!(m.viewOnceMessage || m.viewOnceMessageV2);
+  // Saare wrapper roop: seedha, ya ephemeral ke andar band
+  const layers = [m, m.ephemeralMessage && m.ephemeralMessage.message];
+  return layers.some((l) => !!(l && (l.viewOnceMessage || l.viewOnceMessageV2 || l.viewOnceMessageV2Extension)));
 }
 
 // ---------------- anti-abuse filter (gaali-galoj auto-delete) — ADVANCED ----------------
@@ -786,12 +787,26 @@ async function handleOne(sock, msg) {
       H.react(sock, chatId, msg, heart).catch(() => {});
     }
 
+    // ---- view-once CAPTURE: asal message aate hi pakad lo ----
+    // .vv baad me quoted-copy se download karne ki koshish karta tha, par
+    // WhatsApp quoted copy me aksar download wali jaankari (url/key) hata
+    // deta hai — isliye asal message (poori keys ke saath) yahin memory me
+    // rakh lete hain; .vv pehle yahi istemal karega. 30 min se purana saaf.
+    if (isViewOnce(msg) && msg.key && msg.key.id) {
+      store.voCaptures.set(msg.key.id, { msg, at: Date.now() });
+      if (store.voCaptures.size > 60) {
+        const cut = Date.now() - 30 * 60 * 1000;
+        for (const [k, v] of store.voCaptures) if (!v || v.at < cut) store.voCaptures.delete(k);
+        while (store.voCaptures.size > 60) store.voCaptures.delete(store.voCaptures.keys().next().value);
+      }
+    }
+
     // ---- hook: view-once saver (DM me bot ko bheja gaya view-once wapas bhejo) ----
     if (isViewOnce(msg) && !isGroup && !text.startsWith(config.prefix)) {
       try {
         const buf = await H.downloadRaw(sock, msg);
         if (buf) {
-          const inner = msg.message.viewOnceMessage?.message || msg.message.viewOnceMessageV2?.message || {};
+          const inner = H.unwrap(msg) || {};
           if (inner.imageMessage) await H.sendImage(sock, chatId, buf, '👁️ View-once save ho gaya!', msg);
           else if (inner.videoMessage) await H.sendVideo(sock, chatId, buf, '👁️ View-once save ho gaya!', msg);
         }
