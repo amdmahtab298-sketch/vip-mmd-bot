@@ -26,8 +26,12 @@ async function revealViewOnce(ctx) {
       if (ct === 'image' || ct === 'video') {
         mtype = ct;
         buf = await H.downloadRaw(ctx.sock, capEntry.msg);
+        // Pehla prayas wrapper ke saath fail ho to khuli hui (unwrapped)
+        // content ke saath ek aur prayas — Baileys kabhi-kabhi naye
+        // view-once wrapper ko seedha download nahi kar pata.
+        if (!buf && cInner) buf = await H.downloadRaw(ctx.sock, { key: capEntry.msg.key, message: cInner });
         if (buf) senderPart = capEntry.msg.key.participant || senderPart;
-        else mtype = null;
+        else { mtype = null; console.log('vv: capture mila par download fail — stanzaId', stanzaId); }
       }
     }
     // (2) DOOSRA RASTA — quoted copy (purana tareeka, backup ke liye)
