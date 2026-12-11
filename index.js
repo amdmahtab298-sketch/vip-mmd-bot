@@ -1050,11 +1050,24 @@ async function handleOne(sock, msg) {
       gfHandled = await GF.handleMessage({ sock, msg, chatId, sender, idKey, text, isGroup });
     } catch (e) { console.log('gf hook err:', e.message); }
 
+    // ---- Mention-reply (user ka order 2026-12-11): group me koi bot ke
+    // number ko mention karke kuch kahe/poochhe to bot wahi real-time
+    // jawab deta hai — Gemini se, SIRF usi message se related, usi andaaz
+    // me, high-level communication ke saath (koi faltu idhar-udhar ki baat
+    // nahi). Ye .itsmahtab on/off se alag hai: bulane par hamesha bolega.
+    // (.botoff wale group me nahi — wo gate upar hi rok deta hai.) ----
+    let mentionHandled = false;
+    if (!gfHandled && isGroup && !msg.key.fromMe && text && !text.startsWith(config.prefix) && !hasAbuse(text) && isBotMentioned(sock, msg)) {
+      mentionHandled = true;
+      sendMentionReply(sock, msg, chatId, text).catch(() => {});
+    }
+
     // ---- its Mahtab AI: ON wale group me har aam message ka AI jawab ----
     // (command wale message dispatch sambhalta hai; gaali wale ko jawab nahi —
     // wo upar delete ho chuka hota hai; apne/fromMe message par jawab nahi,
-    // warna bot apne hi jawabon se loop me fas jayega)
-    if (!gfHandled && isGroup && store.aiMahtabOn.has(chatId) && !msg.key.fromMe) {
+    // warna bot apne hi jawabon se loop me fas jayega; mention wala message
+    // upar wala hook sambhal chuka hai, isliye yahan dobara jawab nahi)
+    if (!gfHandled && !mentionHandled && isGroup && store.aiMahtabOn.has(chatId) && !msg.key.fromMe) {
       if (text && !text.startsWith(config.prefix) && !hasAbuse(text)) {
         queueAiReply(sock, msg, chatId, text).catch(() => {});
       } else if (!text && (msg.message?.stickerMessage || msg.message?.imageMessage || msg.message?.videoMessage)) {
@@ -1065,7 +1078,7 @@ async function handleOne(sock, msg) {
     // ---- Kahani game: game chal raha ho to aam (non-command) message hi
     // kahani ki agli line hai. 15 member-lines par kahani khud poori hokar
     // ek saath post ho jati hai; 3 minute khamoshi = game expire. ----
-    if (!gfHandled && isGroup && !msg.key.fromMe && text && !text.startsWith(config.prefix)) {
+    if (!gfHandled && !mentionHandled && isGroup && !msg.key.fromMe && text && !text.startsWith(config.prefix)) {
       try {
         const kg = store.kahaniGames.get(chatId);
         if (kg) {
@@ -1566,6 +1579,75 @@ async function checkYtUpdates(sock) {
     }
     console.log('📺 YouTube update bheja:', item.title);
   }
+}
+
+// ---- Mention-reply (2026-12-11): bot ke number ka mention pakdo ----
+// WhatsApp mention me kabhi asli number (9779714313486@s.whatsapp.net)
+// aata hai, kabhi chhupi hui LID — dono pehchante hain: sock ki apni LID,
+// jaani-pehchani bot LID, aur seekhi hui LID->number mapping se.
+function isBotMentioned(sock, msg) {
+  const list = H.getMentioned(msg) || [];
+  const myLid = String(sock?.user?.lid || '').replace(/\D/g, '');
+  for (const jid of list) {
+    const d = String(jid).replace(/\D/g, '');
+    if (!d) continue;
+    if (d === config.ownerNumber) return true;
+    if (String(jid).includes('@lid')) {
+      if (myLid && d === myLid) return true;
+      if (d === '76300798697498') return true; // bot account ki jaani-pehchani LID
+      if (store.lidToPhone.get(d) === config.ownerNumber) return true;
+    }
+  }
+  return false;
+}
+
+// Mention par real-time jawab: Gemini (AI.chatReply — Gemini pehle,
+// Pollinations backup). Jawab SIRF usi message se related, usi andaaz me,
+// high-level communication ke saath — user ki pakki shart hai, isliye
+// prompt me ye niyam saaf-saaf bandhe hain. Group ki pichhli baatein
+// (aiChatState.mem) context ke liye jaati hain taaki baat-cheet aage
+// badh sake. Ek bande ke lagataar mention par 6s ka faasla (spam rok).
+const mentionCooldowns = new Map(); // sender jid -> aakhri mention-jawab ka time
+async function sendMentionReply(sock, msg, chatId, text) {
+  const senderKey = msg.key.participant || msg.key.remoteJid || '';
+  const now = Date.now();
+  if (now - (mentionCooldowns.get(senderKey) || 0) < 6000) return;
+  mentionCooldowns.set(senderKey, now);
+  if (mentionCooldowns.size > 500) mentionCooldowns.clear();
+  // Mention wala @number hata kar asli baat nikalo
+  const q = text.replace(/@\d{7,}/g, '').replace(/\s+/g, ' ').trim();
+  let st = store.aiChatState.get(chatId);
+  if (!st) { st = { busy: false, lastAt: 0, queue: [], mem: [] }; store.aiChatState.set(chatId, st); }
+  const name = (msg.pushName || 'Dost').slice(0, 30);
+  const hist = st.mem.slice(-4).map((m) => `${m.who}: ${m.text}`).join('\n');
+  const prompt =
+    'Tum "its Mahtab" ho — ek smart, dostana AI jo ek WhatsApp group me Hinglish (Hindi, Roman script) me baat karta hai. ' +
+    'Tumhari communication high-level ki hai: saaf, samajhdari bhari, sahi jaankari wali aur bilkul natural — jaise group ka sabse samajhdar dost bol raha ho.\n' +
+    'Group ke ek member ne tumhe mention karke kuch kaha/poochha hai. Niyam pakke hain:\n' +
+    '1) Jawab SIRF usi message se related ho — jo poochha ya kaha gaya hai, bas usi ka jawab do. Idhar-udhar ki faltu baat ya bina matlab ki bakwaas bilkul nahi.\n' +
+    '2) Usi andaaz me jawab do jis type ka message hai — sawal hai to seedha, sahi aur kaam ka jawab; mazak/masti hai to usi masti me smart jawab; serious baat hai to serious aur izzat se; salah mangi hai to achhi, sochi-samjhi salah.\n' +
+    '3) Jawab ki lambai baat ke hisaab se rakho — chhoti baat ka chhota saaf jawab (1-2 lines), bade sawal ka proper jawab (zyada se zyada 6-7 lines). Bina wajah lamba mat kheecho.\n' +
+    '4) Gaali bilkul nahi, tameez hamesha. Khud ko baar-baar AI mat kaho. Kisi ki personal jaankari (number, pata) na mango, na do. Jis fact ka pakka yakeen na ho, use ghuma kar galat bilkul mat bolo — seedha bol do ki ye pakka nahi pata.\n' +
+    (hist ? `Group ki pichhli baatein (sirf context samajhne ke liye):\n${hist}\n` : '') +
+    (q ? `${name} ne tumhe mention karke kaha: ${q.slice(0, 500)}\n` : `${name} ne tumhe mention karke bulaya hai, kuch khaas kaha nahi.\n`) +
+    'Tumhara jawab (sirf jawab likho, apna naam ya intro nahi):';
+  try { await sock.sendPresenceUpdate('composing', chatId); } catch { /* ignore */ }
+  const ans = await AI.chatReply(prompt);
+  try { await sock.sendPresenceUpdate('paused', chatId); } catch { /* ignore */ }
+  if (!ans) {
+    // Bulaya gaya hai, isliye khamoshi nahi — imaandaar chhota jawab
+    const fallbacks = [
+      'Haan bhai, sun raha hu 😄 Bas abhi mera jawab wala dimaag thoda slow chal raha hai — ek minute me phir poochhna, pakka jawab dunga!',
+      'Bhai, bulaya tumne, suna maine 🙌 Abhi system thoda atka hai, thodi der me dobara try karo!',
+    ];
+    await sock.sendMessage(chatId, { text: fallbacks[Math.floor(Math.random() * fallbacks.length)] }, { quoted: msg }).catch(() => {});
+    return;
+  }
+  const clean = ans.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').replace(/^[\"“”]+|[\"“”]+$/g, '').slice(0, 900).trim();
+  if (!clean) return;
+  st.mem.push({ who: name, text: (q || text).slice(0, 120) }, { who: 'its Mahtab', text: clean.slice(0, 120) });
+  if (st.mem.length > 10) st.mem = st.mem.slice(-10);
+  await sock.sendMessage(chatId, { text: clean }, { quoted: msg }).catch(() => {});
 }
 
 // ---- its Mahtab AI auto-reply ----
