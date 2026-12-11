@@ -106,7 +106,13 @@ function isViewOnce(msg) {
   if (!m) return false;
   // Saare wrapper roop: seedha, ya ephemeral ke andar band
   const layers = [m, m.ephemeralMessage && m.ephemeralMessage.message];
-  return layers.some((l) => !!(l && (l.viewOnceMessage || l.viewOnceMessageV2 || l.viewOnceMessageV2Extension)));
+  if (layers.some((l) => !!(l && (l.viewOnceMessage || l.viewOnceMessageV2 || l.viewOnceMessageV2Extension)))) return true;
+  // Kuch phones wrapper bhejte hi nahi — media ke andar hi viewOnce flag
+  // laga dete hain (imageMessage.viewOnce / videoMessage.viewOnce /
+  // audioMessage.viewOnce). 2026-12-11 18:21 wala case yahi tha: capture
+  // miss ho gaya, phir quoted copy me URL tha hi nahi, .vv fail hua.
+  const inner = H.unwrapContent(m) || m;
+  return !!(inner.imageMessage?.viewOnce || inner.videoMessage?.viewOnce || inner.audioMessage?.viewOnce);
 }
 
 // ---------------- anti-abuse filter (gaali-galoj auto-delete) — ADVANCED ----------------
