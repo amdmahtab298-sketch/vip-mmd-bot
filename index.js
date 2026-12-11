@@ -115,6 +115,53 @@ function isViewOnce(msg) {
   return !!(inner.imageMessage?.viewOnce || inner.videoMessage?.viewOnce || inner.audioMessage?.viewOnce);
 }
 
+// View-once ko pakdo + media ABHI download karke buffer me rakho.
+// .vv baad me download karne ki koshish karta tha, par do dikkat thi:
+// (1) WhatsApp quoted copy me download wali jaankari (url/key) hata deta
+// hai; (2) view-once khul jaane ke baad server se media bhi hat sakta
+// hai — phir asal message se bhi download fail hota hai. Isliye
+// photo/video/voice aate hi download karke buffer rakh lete hain, text
+// ho to text rakh lete hain; .vv wahi bhej dega. Memory ki hifazat: kul
+// buffer ~120MB se zyada ho to sabse purane buffer saaf; 30 min se
+// purani entry saaf. handleOne ke alawa 'append' kist se bhi bulaya jata
+// hai (der se aaya view-once bhi pakad me aa jaye).
+function captureViewOnce(sock, msg) {
+  if (!msg || !msg.key || !msg.key.id) return;
+  if (store.voCaptures.has(msg.key.id)) return;
+  const entry = { msg, at: Date.now(), buf: null, mtype: null, vtext: null, mime: null };
+  store.voCaptures.set(msg.key.id, entry);
+  if (store.voCaptures.size > 60) {
+    const cut = Date.now() - 30 * 60 * 1000;
+    for (const [k, v] of store.voCaptures) if (!v || v.at < cut) store.voCaptures.delete(k);
+    while (store.voCaptures.size > 60) store.voCaptures.delete(store.voCaptures.keys().next().value);
+  }
+  (async () => {
+    try {
+      const inner = H.unwrap(msg) || {};
+      const ct = H.mediaType(inner);
+      if (ct === 'image' || ct === 'video' || ct === 'audio') {
+        entry.mtype = ct;
+        entry.mime = inner.audioMessage?.mimetype || null;
+        let buf = await H.downloadRaw(sock, msg);
+        if (!buf) buf = await H.downloadRaw(sock, { key: msg.key, message: inner });
+        if (buf && buf.length <= 32 * 1024 * 1024) entry.buf = buf;
+        console.log('vv-capture:', msg.key.id, ct, entry.buf ? `buffer ${entry.buf.length} bytes` : 'download FAIL');
+        // Kul buffer budget: zyada ho to sabse purane buffer chhodo
+        let total = 0;
+        for (const v of store.voCaptures.values()) if (v && v.buf) total += v.buf.length;
+        for (const v of store.voCaptures.values()) {
+          if (total <= 120 * 1024 * 1024) break;
+          if (v && v.buf && v !== entry) { total -= v.buf.length; v.buf = null; }
+        }
+      } else {
+        const t = inner.conversation || inner.extendedTextMessage?.text || '';
+        if (t) { entry.mtype = 'text'; entry.vtext = t; }
+        console.log('vv-capture:', msg.key.id, entry.mtype || 'unknown');
+      }
+    } catch (e) { console.log('vv-capture err:', e.message); }
+  })();
+}
+
 // ---------------- anti-abuse filter (gaali-galoj auto-delete) — ADVANCED ----------------
 // Teen layer ki trick-proof matching:
 //  1) Compact: spaces/symbols hata kar — "g a a l i", "g**li", "gaali!" pakda jayega
@@ -793,50 +840,9 @@ async function handleOne(sock, msg) {
       H.react(sock, chatId, msg, '🌹').catch(() => {});
     }
 
-    // ---- view-once CAPTURE: asal message aate hi pakad lo, media ABHI
-    // download karke buffer me rakh lo ----
-    // .vv baad me download karne ki koshish karta tha, par do dikkat thi:
-    // (1) WhatsApp quoted copy me download wali jaankari (url/key) hata
-    // deta hai; (2) view-once khul jaane ke baad server se media bhi hat
-    // sakta hai — phir asal message se bhi download fail hota hai
-    // (2026-12-11 18:29 wala case). Isliye photo/video/voice aate hi
-    // download karke buffer rakh lete hain, text ho to text rakh lete
-    // hain; .vv wahi bhej dega. Memory ki hifazat: kul buffer ~120MB se
-    // zyada ho to sabse purane buffer saaf; 30 min se purani entry saaf.
-    if (isViewOnce(msg) && msg.key && msg.key.id) {
-      const entry = { msg, at: Date.now(), buf: null, mtype: null, vtext: null, mime: null };
-      store.voCaptures.set(msg.key.id, entry);
-      if (store.voCaptures.size > 60) {
-        const cut = Date.now() - 30 * 60 * 1000;
-        for (const [k, v] of store.voCaptures) if (!v || v.at < cut) store.voCaptures.delete(k);
-        while (store.voCaptures.size > 60) store.voCaptures.delete(store.voCaptures.keys().next().value);
-      }
-      (async () => {
-        try {
-          const inner = H.unwrap(msg) || {};
-          const ct = H.mediaType(inner);
-          if (ct === 'image' || ct === 'video' || ct === 'audio') {
-            entry.mtype = ct;
-            entry.mime = inner.audioMessage?.mimetype || null;
-            let buf = await H.downloadRaw(sock, msg);
-            if (!buf) buf = await H.downloadRaw(sock, { key: msg.key, message: inner });
-            if (buf && buf.length <= 32 * 1024 * 1024) entry.buf = buf;
-            console.log('vv-capture:', msg.key.id, ct, entry.buf ? `buffer ${entry.buf.length} bytes` : 'download FAIL');
-            // Kul buffer budget: zyada ho to sabse purane buffer chhodo
-            let total = 0;
-            for (const v of store.voCaptures.values()) if (v && v.buf) total += v.buf.length;
-            for (const v of store.voCaptures.values()) {
-              if (total <= 120 * 1024 * 1024) break;
-              if (v && v.buf && v !== entry) { total -= v.buf.length; v.buf = null; }
-            }
-          } else {
-            const t = inner.conversation || inner.extendedTextMessage?.text || '';
-            if (t) { entry.mtype = 'text'; entry.vtext = t; }
-            console.log('vv-capture:', msg.key.id, entry.mtype || 'unknown');
-          }
-        } catch (e) { console.log('vv-capture err:', e.message); }
-      })();
-    }
+    // ---- view-once CAPTURE: asal message aate hi pakad lo (upar wala
+    // captureViewOnce media buffer/text rakh leta hai) ----
+    if (isViewOnce(msg)) captureViewOnce(sock, msg);
 
     // ---- hook: view-once saver (DM me bot ko bheja gaya view-once wapas
     // bhejo — photo, video, voice, text chaaron) ----
@@ -1408,6 +1414,20 @@ async function startSock() {
       if (fresh.length) {
         console.log(`📥 append kist me ${fresh.length} taaza message — enforcement check ho raha hai`);
         await Promise.allSettled(fresh.map((m) => handleOne(sock, m)));
+      }
+      // View-once khaas: der se (append kist me) aaya view-once bhi pakad
+      // lo, chahe 120s se purana ho — 30 min ke andar wala. Warna .vv par
+      // capture miss hota hai aur quoted copy me URL hota hi nahi
+      // (2026-12-11 18:47 wala fail). Bot band group me nahi.
+      for (const m of upsert.messages || []) {
+        try {
+          if (!m.key || m.key.fromMe || !isViewOnce(m)) continue;
+          if (store.botOffChats.has(m.key.remoteJid)) continue;
+          const tsRaw = m.messageTimestamp;
+          const ts = typeof tsRaw === 'number' ? tsRaw
+            : (tsRaw && typeof tsRaw.toNumber === 'function' ? tsRaw.toNumber() : parseInt(tsRaw || '0', 10));
+          if (ts && (nowSec - ts) < 30 * 60) captureViewOnce(sock, m);
+        } catch { /* ignore */ }
       }
       // Owner ke phone wale taaza fromMe aam messages (command nahi) —
       // aam pipeline me nahi jate, par GF se baat unhi se hoti hai:

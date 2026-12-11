@@ -18,8 +18,29 @@ async function revealViewOnce(ctx) {
     const c = inner?.extendedTextMessage?.contextInfo || inner?.imageMessage?.contextInfo || inner?.videoMessage?.contextInfo || inner?.audioMessage?.contextInfo;
     const stanzaId = c?.stanzaId || null;
     let senderPart = c?.participant || null;
-    const capEntry = stanzaId && ctx.store && ctx.store.voCaptures ? ctx.store.voCaptures.get(stanzaId) : null;
-    if (!capEntry) console.log('vv: capture MISS — stanzaId', stanzaId);
+    let capEntry = stanzaId && ctx.store && ctx.store.voCaptures ? ctx.store.voCaptures.get(stanzaId) : null;
+    if (!capEntry) {
+      console.log('vv: capture MISS — stanzaId', stanzaId);
+      // Backup pehchan: stanzaId na mile (kabhi-kabhi ID ka roop badal jata
+      // hai) to usi bhejne wale ka sabse taaza capture (30 min ke andar)
+      // utha lo — .vv usi ke view-once par hua hoga.
+      if (senderPart && ctx.store && ctx.store.voCaptures) {
+        const wantDigits = String(senderPart).replace(/\D/g, '');
+        const wantPhone = String(senderPart).endsWith('@lid') ? (ctx.store.lidToPhone.get(wantDigits) || '') : wantDigits;
+        let best = null;
+        for (const e of ctx.store.voCaptures.values()) {
+          if (!e || !e.msg || !e.msg.key) continue;
+          if (e.msg.key.remoteJid !== ctx.chatId) continue;
+          if (Date.now() - e.at > 30 * 60 * 1000) continue;
+          const p = String(e.msg.key.participant || '');
+          const pDigits = p.replace(/\D/g, '');
+          const pPhone = p.endsWith('@lid') ? (ctx.store.lidToPhone.get(pDigits) || '') : pDigits;
+          const same = (wantDigits && pDigits === wantDigits) || (wantPhone && pPhone && pPhone === wantPhone);
+          if (same && (!best || e.at > best.at)) best = e;
+        }
+        if (best) { capEntry = best; console.log('vv: sender-fallback capture mila — stanzaId', stanzaId); }
+      }
+    }
     let mtype = capEntry?.mtype || null;
     let buf = capEntry?.buf || null;
     let vtext = capEntry?.vtext || null;
@@ -54,7 +75,7 @@ async function revealViewOnce(ctx) {
       if (!vtext) return ctx.reply('❌ View-once text nahi mil paya.');
       return ctx.reply(`👁️ *View-once text reveal!*${senderLine}\n\n${vtext}`);
     }
-    if (!buf) return ctx.reply('❌ Download fail ho gaya. Dobara try karo.');
+    if (!buf) return ctx.reply('❌ Ye view-once bot ke pakad me nahi aaya — shayad bot ke online hone se pehle bheja gaya tha, isliye ab ye khul nahi payega. Ek NAYA view-once bhej kar us par .vv try karo, wo pakka reveal hoga.');
     const cap = `👁️ View-once revealed!${senderLine}`;
     if (mtype === 'image') await H.sendImage(ctx.sock, ctx.chatId, buf, cap, ctx.msg);
     else if (mtype === 'video') await H.sendVideo(ctx.sock, ctx.chatId, buf, cap, ctx.msg);
