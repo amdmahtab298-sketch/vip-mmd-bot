@@ -787,28 +787,68 @@ async function handleOne(sock, msg) {
       H.react(sock, chatId, msg, '🌹').catch(() => {});
     }
 
-    // ---- view-once CAPTURE: asal message aate hi pakad lo ----
-    // .vv baad me quoted-copy se download karne ki koshish karta tha, par
-    // WhatsApp quoted copy me aksar download wali jaankari (url/key) hata
-    // deta hai — isliye asal message (poori keys ke saath) yahin memory me
-    // rakh lete hain; .vv pehle yahi istemal karega. 30 min se purana saaf.
+    // ---- view-once CAPTURE: asal message aate hi pakad lo, media ABHI
+    // download karke buffer me rakh lo ----
+    // .vv baad me download karne ki koshish karta tha, par do dikkat thi:
+    // (1) WhatsApp quoted copy me download wali jaankari (url/key) hata
+    // deta hai; (2) view-once khul jaane ke baad server se media bhi hat
+    // sakta hai — phir asal message se bhi download fail hota hai
+    // (2026-12-11 18:29 wala case). Isliye photo/video/voice aate hi
+    // download karke buffer rakh lete hain, text ho to text rakh lete
+    // hain; .vv wahi bhej dega. Memory ki hifazat: kul buffer ~120MB se
+    // zyada ho to sabse purane buffer saaf; 30 min se purani entry saaf.
     if (isViewOnce(msg) && msg.key && msg.key.id) {
-      store.voCaptures.set(msg.key.id, { msg, at: Date.now() });
+      const entry = { msg, at: Date.now(), buf: null, mtype: null, vtext: null, mime: null };
+      store.voCaptures.set(msg.key.id, entry);
       if (store.voCaptures.size > 60) {
         const cut = Date.now() - 30 * 60 * 1000;
         for (const [k, v] of store.voCaptures) if (!v || v.at < cut) store.voCaptures.delete(k);
         while (store.voCaptures.size > 60) store.voCaptures.delete(store.voCaptures.keys().next().value);
       }
+      (async () => {
+        try {
+          const inner = H.unwrap(msg) || {};
+          const ct = H.mediaType(inner);
+          if (ct === 'image' || ct === 'video' || ct === 'audio') {
+            entry.mtype = ct;
+            entry.mime = inner.audioMessage?.mimetype || null;
+            let buf = await H.downloadRaw(sock, msg);
+            if (!buf) buf = await H.downloadRaw(sock, { key: msg.key, message: inner });
+            if (buf && buf.length <= 32 * 1024 * 1024) entry.buf = buf;
+            console.log('vv-capture:', msg.key.id, ct, entry.buf ? `buffer ${entry.buf.length} bytes` : 'download FAIL');
+            // Kul buffer budget: zyada ho to sabse purane buffer chhodo
+            let total = 0;
+            for (const v of store.voCaptures.values()) if (v && v.buf) total += v.buf.length;
+            for (const v of store.voCaptures.values()) {
+              if (total <= 120 * 1024 * 1024) break;
+              if (v && v.buf && v !== entry) { total -= v.buf.length; v.buf = null; }
+            }
+          } else {
+            const t = inner.conversation || inner.extendedTextMessage?.text || '';
+            if (t) { entry.mtype = 'text'; entry.vtext = t; }
+            console.log('vv-capture:', msg.key.id, entry.mtype || 'unknown');
+          }
+        } catch (e) { console.log('vv-capture err:', e.message); }
+      })();
     }
 
-    // ---- hook: view-once saver (DM me bot ko bheja gaya view-once wapas bhejo) ----
+    // ---- hook: view-once saver (DM me bot ko bheja gaya view-once wapas
+    // bhejo — photo, video, voice, text chaaron) ----
     if (isViewOnce(msg) && !isGroup && !text.startsWith(config.prefix)) {
       try {
-        const buf = await H.downloadRaw(sock, msg);
-        if (buf) {
-          const inner = H.unwrap(msg) || {};
-          if (inner.imageMessage) await H.sendImage(sock, chatId, buf, '👁️ View-once save ho gaya!', msg);
-          else if (inner.videoMessage) await H.sendVideo(sock, chatId, buf, '👁️ View-once save ho gaya!', msg);
+        const inner = H.unwrap(msg) || {};
+        const ct = H.mediaType(inner);
+        if (ct === 'image' || ct === 'video' || ct === 'audio') {
+          let buf = await H.downloadRaw(sock, msg);
+          if (!buf) buf = await H.downloadRaw(sock, { key: msg.key, message: inner });
+          if (buf) {
+            if (ct === 'image') await H.sendImage(sock, chatId, buf, '👁️ View-once save ho gaya!', msg);
+            else if (ct === 'video') await H.sendVideo(sock, chatId, buf, '👁️ View-once save ho gaya!', msg);
+            else await sock.sendMessage(chatId, { audio: buf, mimetype: inner.audioMessage?.mimetype || 'audio/ogg; codecs=opus', ptt: true }, { quoted: msg });
+          }
+        } else {
+          const t = inner.conversation || inner.extendedTextMessage?.text || '';
+          if (t) await H.sendText(sock, chatId, `👁️ View-once text save ho gaya!\n\n${t}`, msg);
         }
       } catch { /* ignore */ }
       return;

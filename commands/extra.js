@@ -4,61 +4,65 @@ const H = require('../lib/helpers');
 const config = require('../config');
 
 // View-once reveal — EK hi rasta .vv aur .viewonce dono ke liye.
-// (1) Download hamesha ASLI quoted message ki key se hota hai — purana code
-//     .vv command wali key bhejta tha, isiliye download fail ho jata tha.
-// (2) Media SIRF owner ke apne number ke DM me jata hai — group me publicly
-//     bhejne wala system khatam (user ka order 2026-12-03). Group me sirf
-//     ek chhota sa confirmation text jata hai.
+// Chaaron type reveal hote hain: photo, video, voice, text (user ka order
+// 2026-12-11). Reveal GROUP me hi hota hai — purana system wapas (user ka
+// order 2026-12-11; 2026-12-03 wala DM-only system khatam).
+// Pehla rasta hamesha capture hai (store.voCaptures): bot view-once ko
+// aate hi pakad kar media buffer/text rakh leta hai, kyunki quoted copy
+// me WhatsApp download wali jaankari hata deta hai aur khulne ke baad
+// server se media bhi hat sakta hai. Capture adhoora ho to asal message /
+// quoted copy se download ki koshish backup hai.
 async function revealViewOnce(ctx) {
   try {
     const inner = H.unwrap(ctx.msg);
-    const c = inner?.extendedTextMessage?.contextInfo || inner?.imageMessage?.contextInfo || inner?.videoMessage?.contextInfo;
+    const c = inner?.extendedTextMessage?.contextInfo || inner?.imageMessage?.contextInfo || inner?.videoMessage?.contextInfo || inner?.audioMessage?.contextInfo;
     const stanzaId = c?.stanzaId || null;
-    let buf = null, mtype = null, senderPart = c?.participant || null;
-    // (1) PEHLA RASTA — asal message, jo bot ne aate hi pakad liya tha
-    //     (store.voCaptures). Quoted copy me WhatsApp aksar download wali
-    //     jaankari (url/mediaKey) hata deta hai, isliye wahi sabse
-    //     bharosemand hai.
+    let senderPart = c?.participant || null;
     const capEntry = stanzaId && ctx.store && ctx.store.voCaptures ? ctx.store.voCaptures.get(stanzaId) : null;
-    if (capEntry && capEntry.msg) {
-      const cInner = H.unwrap(capEntry.msg);
-      const ct = H.mediaType(cInner);
-      if (ct === 'image' || ct === 'video') {
-        mtype = ct;
-        buf = await H.downloadRaw(ctx.sock, capEntry.msg);
-        // Pehla prayas wrapper ke saath fail ho to khuli hui (unwrapped)
-        // content ke saath ek aur prayas — Baileys kabhi-kabhi naye
-        // view-once wrapper ko seedha download nahi kar pata.
-        if (!buf && cInner) buf = await H.downloadRaw(ctx.sock, { key: capEntry.msg.key, message: cInner });
-        if (buf) senderPart = capEntry.msg.key.participant || senderPart;
-        else { mtype = null; console.log('vv: capture mila par download fail — stanzaId', stanzaId); }
+    if (!capEntry) console.log('vv: capture MISS — stanzaId', stanzaId);
+    let mtype = capEntry?.mtype || null;
+    let buf = capEntry?.buf || null;
+    let vtext = capEntry?.vtext || null;
+    const mime = capEntry?.mime || null;
+    if (capEntry?.msg?.key?.participant) senderPart = capEntry.msg.key.participant;
+    // Capture adhoora hai (type/buffer/text nahi) to backup rasta
+    if (!mtype || (mtype === 'text' && !vtext) || (mtype !== 'text' && !buf)) {
+      const srcMsg = capEntry?.msg || null;
+      const srcInner = srcMsg ? (H.unwrap(srcMsg) || {}) : (H.getQuotedMessage(ctx.msg) || {});
+      if (!mtype) mtype = H.mediaType(srcInner) || ((srcInner.conversation || srcInner.extendedTextMessage?.text) ? 'text' : null);
+      if (mtype === 'text' && !vtext) vtext = srcInner.conversation || srcInner.extendedTextMessage?.text || null;
+      if (mtype && mtype !== 'text' && !buf) {
+        if (srcMsg) {
+          buf = await H.downloadRaw(ctx.sock, srcMsg);
+          if (!buf) buf = await H.downloadRaw(ctx.sock, { key: srcMsg.key, message: srcInner });
+        } else if (stanzaId) {
+          const qkey = { remoteJid: ctx.chatId, id: stanzaId, participant: c.participant, fromMe: false };
+          buf = await H.downloadRaw(ctx.sock, { key: qkey, message: srcInner });
+        }
+        if (!buf) console.log('vv: download fail — stanzaId', stanzaId, 'type', mtype);
       }
     }
-    // (2) DOOSRA RASTA — quoted copy (purana tareeka, backup ke liye)
-    if (!buf) {
-      const qm = H.getQuotedMessage(ctx.msg);
-      if (!qm) return ctx.reply('👁️ Kisi view-once photo/video pe reply karke .vv likho.');
-      mtype = H.mediaType(qm);
-      if (mtype !== 'image' && mtype !== 'video') return ctx.reply('👁️ Ye view-once photo/video nahi lagta.');
-      const qkey = stanzaId
-        ? { remoteJid: ctx.chatId, id: stanzaId, participant: c.participant, fromMe: false }
-        : ctx.msg.key;
-      buf = await H.downloadRaw(ctx.sock, { key: qkey, message: qm });
-    }
-    if (!buf) return ctx.reply('❌ Download fail ho gaya. Dobara try karo.');
-    const ownerJid = config.ownerNumber + '@s.whatsapp.net';
-    let cap = '👁️ View-once revealed!';
+    if (!mtype) return ctx.reply('👁️ Kisi view-once photo/video/voice/text pe reply karke .vv likho.');
+    let senderLine = '';
     if (ctx.chatId.endsWith('@g.us') && senderPart) {
       let num = String(senderPart).replace(/\D/g, '');
       if (String(senderPart).endsWith('@lid')) num = (ctx.store.lidToPhone.get(num) || '');
-      if (num) cap += `\n📤 Bhejne wala: +${num}`;
+      if (num) senderLine = `\n📤 Bhejne wala: +${num}`;
     }
-    if (mtype === 'image') await H.sendImage(ctx.sock, ownerJid, buf, cap);
-    else await H.sendVideo(ctx.sock, ownerJid, buf, cap);
-    if (ctx.chatId !== ownerJid) {
-      await ctx.reply('📩 Ho gaya — media owner ke DM me bhej diya hai. (Group me publicly nahi bheja jata.)');
+    // Reveal yahin, isi chat/group me (purana system)
+    if (mtype === 'text') {
+      if (!vtext) return ctx.reply('❌ View-once text nahi mil paya.');
+      return ctx.reply(`👁️ *View-once text reveal!*${senderLine}\n\n${vtext}`);
     }
-  } catch { ctx.reply('❌ Kuch gadbad ho gayi.'); }
+    if (!buf) return ctx.reply('❌ Download fail ho gaya. Dobara try karo.');
+    const cap = `👁️ View-once revealed!${senderLine}`;
+    if (mtype === 'image') await H.sendImage(ctx.sock, ctx.chatId, buf, cap, ctx.msg);
+    else if (mtype === 'video') await H.sendVideo(ctx.sock, ctx.chatId, buf, cap, ctx.msg);
+    else if (mtype === 'audio') {
+      await ctx.sock.sendMessage(ctx.chatId, { audio: buf, mimetype: mime || 'audio/ogg; codecs=opus', ptt: true }, { quoted: ctx.msg });
+      await ctx.reply(`👁️ View-once voice reveal!${senderLine}`);
+    }
+  } catch (e) { console.log('vv err:', e.message); ctx.reply('❌ Kuch gadbad ho gayi.'); }
 }
 
 const onOff = (set, chatId, arg) => {
