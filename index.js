@@ -39,6 +39,8 @@ let latestQR = null;       // Baileys se aaya latest QR string (web UI QR tab ke
 let latestQRAt = 0;        // QR kab aaya (ms timestamp)
 let welcomed = false;      // 'open' par owner ko welcome msg sirf ek baar
 let reconnectDelay = 3000; // reconnect backoff (har fail par double, max 60s)
+let lastActivityAt = Date.now(); // aakhri baar WhatsApp se kuch aaya (zombie-connection pakadne ke liye)
+let disconnectedSince = Date.now(); // kab se disconnected hai (atka reconnect pakadne ke liye)
 const seenMsgIds = new Set(); // loop/duplicate protection (har message ID ek baar)
 const bootTime = Date.now();
 
@@ -1254,6 +1256,8 @@ async function startSock() {
     // (2026-10-28 ke Render logs me connect ke 1s baad yahi hua tha).
     syncFullHistory: false,
     markOnlineOnConnect: false,
+    keepAliveIntervalMs: 20000, // mara hua socket jaldi pakad me aaye
+    connectTimeoutMs: 60000,
     // Group jaankari hamesha hamare timeout-armored cache se — Baileys ki apni
     // metadata query v7 me latak sakti hai (2026-11-27 group fix).
     cachedGroupMetadata: async (jid) => {
@@ -1313,6 +1317,7 @@ async function startSock() {
     if (u.qr) { latestQR = u.qr; latestQRAt = Date.now(); } // web UI QR tab ke liye save
     if (connection === 'open') {
       reconnectDelay = 3000; // safal connect — backoff reset
+      lastActivityAt = Date.now();
       activeSock = sock; // scheduler ke liye
       console.log(`✅ Bot connected! (${sock.user?.id})`);
       // Sticker blocklist DB se uthao (sirf ek baar per process)
@@ -1358,6 +1363,7 @@ async function startSock() {
       }
     }
     if (connection === 'close') {
+      disconnectedSince = Date.now();
       const code = lastDisconnect?.error?.output?.statusCode;
       console.log('🔌 connection close — code:', code, '|', lastDisconnect?.error?.message || 'no-msg');
       if (code === DisconnectReason.loggedOut) {
@@ -1381,6 +1387,7 @@ async function startSock() {
   });
 
   sock.ev.on('messages.upsert', async (upsert) => {
+    lastActivityAt = Date.now(); // zombie-watchdog ke liye: WhatsApp se kuch aaya
     // DEBUG: har upsert log karo — pata chalega message bot tak pahunch raha hai ya nahi
     try {
       const flags = (upsert.messages || []).map((m) => (m.key.fromMe ? 'fromMe' : 'other')).join(',');
@@ -1850,6 +1857,42 @@ function pointsDecaySweep() {
     if (dirty) store.pointsDirty.add(chatId);
   }
 }
+
+// ---- Zombie-connection watchdog (2026-12-12 wala case) ----
+// Kabhi-kabhi socket "connected" dikhta hai par WhatsApp live message
+// bhejna band kar deta hai — bot chup ho jata hai, website connected
+// dikhati rehti hai, command bot tak pahunchte hi nahi. Pakad: connected
+// hone ke bawjud 12 minute tak koi activity na aaye to connection ko
+// zabardasti tod kar fresh reconnect karo (session DB me hai, pairing
+// nahi jayegi). Disconnect state me 5 minute se zyada atka rahe to bhi
+// fresh start.
+let watchdogBusy = false;
+setInterval(async () => {
+  try {
+    const now = Date.now();
+    if (isConnected && activeSock && now - lastActivityAt > 12 * 60 * 1000 && !watchdogBusy) {
+      watchdogBusy = true;
+      console.log(`🧟 Zombie connection lag raha hai — ${Math.round((now - lastActivityAt) / 60000)} min se koi activity nahi. Fresh reconnect kar raha hoon...`);
+      const old = activeSock;
+      lastActivityAt = now; // dobara turant trigger na ho
+      try { old.end(undefined); } catch {}
+      try { old.ws?.close(); } catch {}
+      setTimeout(() => {
+        watchdogBusy = false;
+        if (activeSock === old || !isConnected) {
+          console.log('🧟 Purana socket band nahi hua — naya socket shuru kar raha hoon');
+          startSock().catch((e) => console.log('watchdog reconnect fail:', e.message));
+        }
+      }, 20000);
+    } else if (!isConnected && now - disconnectedSince > 5 * 60 * 1000 && now - bootTime > 5 * 60 * 1000 && !watchdogBusy) {
+      watchdogBusy = true;
+      console.log('🧟 Bot 5 min se disconnected atka hai — fresh start kar raha hoon...');
+      disconnectedSince = now;
+      startSock().catch((e) => console.log('watchdog start fail:', e.message))
+        .finally(() => { watchdogBusy = false; });
+    }
+  } catch (e) { console.log('watchdog err:', e.message); watchdogBusy = false; }
+}, 60 * 1000);
 
 setInterval(async () => {
   const sock = activeSock;
