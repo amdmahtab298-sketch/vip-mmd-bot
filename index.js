@@ -41,6 +41,8 @@ let welcomed = false;      // 'open' par owner ko welcome msg sirf ek baar
 let reconnectDelay = 3000; // reconnect backoff (har fail par double, max 60s)
 let lastActivityAt = Date.now(); // aakhri baar WhatsApp se kuch aaya (zombie-connection pakadne ke liye)
 let disconnectedSince = Date.now(); // kab se disconnected hai (atka reconnect pakadne ke liye)
+let sockGen = 0;          // har naye socket ki pehchan — purana socket kuch nahi karega (440 loop rok)
+let reconnectTimer = null; // ek samay par sirf EK reconnect pending rahega
 const seenMsgIds = new Set(); // loop/duplicate protection (har message ID ek baar)
 const bootTime = Date.now();
 
@@ -1211,6 +1213,7 @@ async function handleOne(sock, msg) {
 
 // ---------------- socket ----------------
 async function startSock() {
+  const gen = ++sockGen; // ye socket sabse naya hai; purane socket ke event ignore honge
   // Session storage: pehle online DB (deploy-proof), warna purani file wali.
   // DB mode me Render deploy ke baad bhi bot khud purane login se connect hoga —
   // dobara QR/pairing NAHI karna padega.
@@ -1266,6 +1269,7 @@ async function startSock() {
       return md;
     },
   });
+  if (gen !== sockGen) { try { sock.end(undefined); } catch {} return; } // isse naya socket ban chuka hai
   currentSock = sock; // web UI ke /api/pair ke liye
 
   // Bot ke khud ke bheje messages ko dobara process mat karo (self-bot loop protection):
@@ -1311,13 +1315,20 @@ async function startSock() {
   sock.ev.on('creds.update', saveCreds);
 
   sock.ev.on('connection.update', async (u) => {
+    if (gen !== sockGen) return; // purana socket — uska close/reconnect 440 loop banata tha (2026-12-12)
     const { connection, lastDisconnect } = u;
-    isConnected = connection === 'open';
+    // SIRF pakke open/close par state badlo. Baileys beech me 'connecting' ya
+    // bina-connection wale update bhi bhejta hai — pehle wo isConnected=false
+    // kar dete the, watchdog zinda bot ko disconnected samajh kar doosra
+    // socket khol deta tha aur dono 440 conflict me ladte rehte the.
+    if (connection === 'open') isConnected = true;
+    if (connection === 'close') isConnected = false;
     if (connection === 'close' && activeSock === sock) activeSock = null;
     if (u.qr) { latestQR = u.qr; latestQRAt = Date.now(); } // web UI QR tab ke liye save
     if (connection === 'open') {
       reconnectDelay = 3000; // safal connect — backoff reset
       lastActivityAt = Date.now();
+      disconnectedSince = Date.now(); // connect ho gaya — disconnected timer reset
       activeSock = sock; // scheduler ke liye
       console.log(`✅ Bot connected! (${sock.user?.id})`);
       // Sticker blocklist DB se uthao (sirf ek baar per process)
@@ -1374,7 +1385,8 @@ async function startSock() {
         if (supaAuth) { try { await supaAuth.clearAll(); console.log('🗄️ DB session bhi saaf kar diya.'); } catch {} supaAuth = null; }
         latestQR = null; latestQRAt = 0;
         reconnectDelay = 5000;
-        setTimeout(() => startSock().catch((e) => console.log('re-pair start fail:', e.message)), reconnectDelay);
+        if (reconnectTimer) clearTimeout(reconnectTimer);
+        reconnectTimer = setTimeout(() => { reconnectTimer = null; startSock().catch((e) => console.log('re-pair start fail:', e.message)); }, reconnectDelay);
         return;
       }
       // Backoff: har fail par wait double (3s → 6s → 12s ... max 60s), taaki
@@ -1382,11 +1394,13 @@ async function startSock() {
       const waitMs = reconnectDelay;
       reconnectDelay = Math.min(reconnectDelay * 2, 60000);
       console.log(`🔄 Connection toot gaya — ${Math.round(waitMs / 1000)}s me reconnect...`);
-      setTimeout(() => startSock().catch((e) => console.log('reconnect fail:', e.message)), waitMs);
+      if (reconnectTimer) clearTimeout(reconnectTimer);
+      reconnectTimer = setTimeout(() => { reconnectTimer = null; startSock().catch((e) => console.log('reconnect fail:', e.message)); }, waitMs);
     }
   });
 
   sock.ev.on('messages.upsert', async (upsert) => {
+    if (gen !== sockGen) return; // purana socket — duplicate process nahi hoga
     lastActivityAt = Date.now(); // zombie-watchdog ke liye: WhatsApp se kuch aaya
     // DEBUG: har upsert log karo — pata chalega message bot tak pahunch raha hai ya nahi
     try {
@@ -1884,12 +1898,24 @@ setInterval(async () => {
           startSock().catch((e) => console.log('watchdog reconnect fail:', e.message));
         }
       }, 20000);
-    } else if (!isConnected && now - disconnectedSince > 5 * 60 * 1000 && now - bootTime > 5 * 60 * 1000 && !watchdogBusy) {
+    } else if (!isConnected && !activeSock && !reconnectTimer
+      && now - disconnectedSince > 5 * 60 * 1000
+      && now - lastActivityAt > 5 * 60 * 1000
+      && now - bootTime > 5 * 60 * 1000 && !watchdogBusy) {
+      // Pakka disconnected: koi live socket nahi, koi reconnect pending nahi,
+      // 5 min se koi message bhi nahi aaya. Tabhi fresh start — warna zinda
+      // bot par doosra socket khul kar 440 loop ban jata hai (2026-12-12).
       watchdogBusy = true;
       console.log('🧟 Bot 5 min se disconnected atka hai — fresh start kar raha hoon...');
       disconnectedSince = now;
-      startSock().catch((e) => console.log('watchdog start fail:', e.message))
-        .finally(() => { watchdogBusy = false; });
+      const old = currentSock;
+      if (old) { try { old.end(undefined); } catch {} try { old.ws?.close(); } catch {} }
+      setTimeout(() => {
+        watchdogBusy = false;
+        if (!isConnected && !reconnectTimer) {
+          startSock().catch((e) => console.log('watchdog start fail:', e.message));
+        }
+      }, 5000);
     }
   } catch (e) { console.log('watchdog err:', e.message); watchdogBusy = false; }
 }, 60 * 1000);
