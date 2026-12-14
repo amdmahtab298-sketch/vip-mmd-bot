@@ -903,13 +903,19 @@ async function handleOne(sock, msg) {
           if (msg.pushName) rec.name = msg.pushName;
           const todayStr = istDateStr();
           if (rec.day !== todayStr) { rec.day = todayStr; rec.dayP = 0; rec.peak = 0; rec.decSteps = 0; }
-          // Points dheere badhenge (user ka order 2026-12-03, aur hard kiya
-          // gaya): counted message ke beech kam se kam 45 second ka gap;
-          // din ke 20 points ke baad gap 120 second (2 min) — grind sach me
-          // mushkil. Koi notice/message nahi jata; bas points jaldi nahi
-          // badhte. peak = aaj ka sabse zyada score (decay ke floor ke liye).
-          const earnGap = rec.dayP >= 20 ? 120000 : 45000;
-          if (nowP - (rec.last || 0) >= earnGap) {
+          // Points HARD MODE (user ka order 2026-12-14: "algorithm hack kar
+          // do, log bahut-bahut points leke baith ja rahe hain"): gap ab
+          // score ke saath badhta hai — pehle 10 points par 90 second,
+          // 10-19 par 3 minute, 20-29 par 5 minute, 30 ke baad 10 minute.
+          // Din bhar me zyada se zyada 40 points hi kama sakte hain (cap).
+          // 40 tak pahunchne me hi ~3 ghante se zyada ki lagataar sahi-
+          // samay wali chatting lagegi. Koi notice/message nahi jata.
+          // peak = aaj ka sabse zyada score (decay ke floor ke liye).
+          const earnGap = rec.dayP >= 30 ? 600000
+            : rec.dayP >= 20 ? 300000
+            : rec.dayP >= 10 ? 180000
+            : 90000;
+          if (rec.dayP < 40 && nowP - (rec.last || 0) >= earnGap) {
             rec.last = nowP;
             rec.p += 1;
             rec.dayP += 1;
@@ -1851,7 +1857,9 @@ async function repairIdentities(sock) {
 function pointsDecaySweep() {
   const nowMs = Date.now();
   const todayStr = istDateStr();
-  const GRACE = 60 * 60 * 1000, STEP = 30 * 60 * 1000;
+  // HARD MODE decay (2026-12-14): sirf 30 minute ki chhoot, phir har
+  // 15 minute chup rehne par -1, floor aaj ke peak ka sirf 10%.
+  const GRACE = 30 * 60 * 1000, STEP = 15 * 60 * 1000;
   for (const [chatId, pMap] of store.points) {
     let dirty = false;
     for (const rec of pMap.values()) {
@@ -1862,7 +1870,7 @@ function pointsDecaySweep() {
       const owed = Math.floor((elapsed - GRACE) / STEP);
       const applied = rec.decSteps || 0;
       if (owed > applied) {
-        const floor = Math.max(1, Math.floor(rec.peak * 0.25));
+        const floor = Math.max(1, Math.floor(rec.peak * 0.10));
         rec.dayP = Math.max(floor, rec.dayP - (owed - applied));
         rec.decSteps = owed;
         dirty = true;
