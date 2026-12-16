@@ -1659,9 +1659,15 @@ async function checkYtUpdates(sock) {
     return;
   }
   await KV.saveYtSeen({ seeded: true, ids: [...seenSet].slice(-60) });
-  if (!fresh.length || !store.ytUpdateOn.size) return;
-  fresh.sort((a, b) => String(a.published).localeCompare(String(b.published)));
-  const toSend = fresh.slice(-2); // ek check me zyada se zyada 2 alert (spam rok)
+  // Sirf taaza khabar (pichle 3 din) hi alert banegi — naya source judne
+  // par uski purani khabrein group me flood nahi karengi.
+  const freshNew = fresh.filter((it) => {
+    const t = Date.parse(it.published || '');
+    return !t || Date.now() - t < 3 * 24 * 60 * 60 * 1000;
+  });
+  if (!freshNew.length || !store.ytUpdateOn.size) return;
+  freshNew.sort((a, b) => String(a.published).localeCompare(String(b.published)));
+  const toSend = freshNew.slice(-2); // ek check me zyada se zyada 2 alert (spam rok)
   for (const item of toSend) {
     const summary = await AI.summarizeUpdate(item);
     if (!summary) console.log('📺 YouTube update bina explanation ke ja raha hai (AI + excerpt dono fail):', item.title);
