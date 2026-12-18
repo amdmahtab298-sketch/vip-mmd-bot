@@ -265,7 +265,7 @@ module.exports = [
       if (args[0] === 'on') {
         store.antilinkChats.add(chatId);
         await KV.persistSet('settings:antilinkChats', store.antilinkChats);
-        await reply('🔗 Anti-link ON (STRICT)!\n• Link = delete + warning, 3rd link par REMOVE\n• Dusre group ka invite / scam link = seedha REMOVE\n(admin/owner ko chhod kar)');
+        await reply('🔗 Invite-link guard ON!\n• Dusre WhatsApp group ka invite link = delete + seedha REMOVE\n• Baaki saare link allowed hain\n(admin/owner ko chhod kar)');
       } else {
         store.antilinkChats.delete(chatId);
         await KV.persistSet('settings:antilinkChats', store.antilinkChats);

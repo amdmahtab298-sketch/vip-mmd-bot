@@ -1577,7 +1577,7 @@ async function startSock() {
         const jids = rawList.map((x) => x.jid);
         if (jids.length) {
           const names = jids.map((j) => '@' + j.split('@')[0]).join(' ');
-          const welcomeText = `👋 Welcome ${names}!\n🎉 Group me aapka swagat hai!\n\n📌 *Group Rules:*\n🚫 Gaali/abuse = delete + warning, 3rd baar REMOVE\n🚫 Spam/flood mat karo\n🚫 Banned sticker mat bhejo\n🔗 Naye member pehle 1 ghante link nahi bhej sakte\n\nSaare commands ke liye .help likho.`;
+          const welcomeText = `👋 Welcome ${names}!\n🎉 Group me aapka swagat hai!\n\n📌 *Group Rules:*\n🚫 Gaali/abuse = delete + warning, 3rd baar REMOVE\n🚫 Spam/flood mat karo\n🚫 Banned sticker mat bhejo\n🔗 Dusre group ka invite link bhejna band hai\n\nSaare commands ke liye .help likho.`;
           // Pehle PHOTO CARD try karo (DP ke saath) — fail ho to purana text welcome.
           let cardSent = false;
           try {
