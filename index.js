@@ -1034,42 +1034,20 @@ async function handleOne(sock, msg) {
       }
     }
 
-    // ---- hook: antilink STRICT (2026-12-18) + naya member link block ----
-    // .antilink on wale group me link = delete + strike, 3rd strike = REMOVE.
-    // Dusre group ka invite link ya scam wala link = seedha REMOVE.
-    // Naya member pehle 1 ghante link nahi bhej sakta (har group me).
-    if (isGroup && /https?:\/\/|www\.|chat\.whatsapp\.com/i.test(text)) {
+    // ---- hook: invite-link guard (2026-12-18, user ka order) ----
+    // SIRF dusre WhatsApp group ka invite link (chat.whatsapp.com) band hai —
+    // baaki SAARE link allowed hain, naye member ke liye bhi.
+    // .antilink on wale group me invite link = seedha REMOVE.
+    if (isGroup && store.antilinkChats.has(chatId) && /chat\.whatsapp\.com/i.test(text)) {
       const admin = await H.isGroupAdmin(sock, chatId, sender);
       if (!admin && !isOwnerMsg(sock, msg, sender)) {
-        const joinAt = store.joinTimes.get(chatId + ':' + senderNum(sender)) || 0;
-        const nayaMember = joinAt && Date.now() - joinAt < 60 * 60 * 1000;
-        if (store.antilinkChats.has(chatId) || nayaMember) {
-          const ok = await H.deleteMessageForEveryone(sock, msg);
-          if (ok) {
-            const scammy = /chat\.whatsapp\.com/i.test(text)
-              || /(free|muft).{0,20}(recharge|paisa|money|gift|iphone)|earn.{0,15}(money|paisa)|paisa.{0,10}(kamao|kamaye)|lottery|jackpot/i.test(text);
-            if (store.antilinkChats.has(chatId) && scammy) {
-              await sock.sendMessage(chatId, { text: `⛔ @${senderNum(sender)} dusre group ka invite / scam wala link bhejne par tumhe group se *REMOVE* kiya ja raha hai.`, mentions: [sender] }).catch(() => {});
-              await sock.groupParticipantsUpdate(chatId, [sender], 'remove').catch(() => {});
-              console.log(`⛔ link-guard scam REMOVE: ${senderNum(sender)}`);
-            } else if (store.antilinkChats.has(chatId)) {
-              const lk = chatId + ':' + idKey;
-              let lr = store.linkStrikes.get(lk);
-              if (!lr || Date.now() - lr.firstAt > 24 * 60 * 60 * 1000) lr = { n: 0, firstAt: Date.now() };
-              lr.n += 1; store.linkStrikes.set(lk, lr);
-              if (lr.n >= 3) {
-                await sock.sendMessage(chatId, { text: `⛔ @${senderNum(sender)} tumne *3 baar* link bheja hai — group se *REMOVE* kiya ja raha hai.`, mentions: [sender] }).catch(() => {});
-                await sock.groupParticipantsUpdate(chatId, [sender], 'remove').catch(() => {});
-                console.log(`⛔ link-guard 3rd-strike REMOVE: ${senderNum(sender)}`);
-              } else {
-                await sock.sendMessage(chatId, { text: `🔗 @${senderNum(sender)} is group me link allowed nahi hai! Message delete kar diya. (Warning ${lr.n}/3)${lr.n === 2 ? '\n⚠️ Ye *aakhri warning* hai — ek aur link bheja to *REMOVE* kar diye jaoge.' : ''}`, mentions: [sender] }).catch(() => {});
-              }
-            } else {
-              await sock.sendMessage(chatId, { text: `🔗 @${senderNum(sender)} tum group me naye ho — pehle 1 ghante link nahi bhej sakte. Message delete kar diya gaya.`, mentions: [sender] }).catch(() => {});
-            }
-          }
-          return;
+        const ok = await H.deleteMessageForEveryone(sock, msg);
+        if (ok) {
+          await sock.sendMessage(chatId, { text: `⛔ @${senderNum(sender)} dusre group ka invite link bhejna is group me band hai — tumhe group se *REMOVE* kiya ja raha hai.`, mentions: [sender] }).catch(() => {});
+          await sock.groupParticipantsUpdate(chatId, [sender], 'remove').catch(() => {});
+          console.log(`⛔ invite-link REMOVE: ${senderNum(sender)}`);
         }
+        return;
       }
     }
 
