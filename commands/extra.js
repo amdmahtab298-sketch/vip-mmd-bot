@@ -31,7 +31,7 @@ async function revealViewOnce(ctx) {
         for (const e of ctx.store.voCaptures.values()) {
           if (!e || !e.msg || !e.msg.key) continue;
           if (e.msg.key.remoteJid !== ctx.chatId) continue;
-          if (Date.now() - e.at > 30 * 60 * 1000) continue;
+          if (Date.now() - e.at > 2 * 60 * 60 * 1000) continue; // 2 ghante tak ka capture chalega (2026-12-18)
           const p = String(e.msg.key.participant || '');
           const pDigits = p.replace(/\D/g, '');
           const pPhone = p.endsWith('@lid') ? (ctx.store.lidToPhone.get(pDigits) || '') : pDigits;
@@ -151,7 +151,7 @@ module.exports = [
       const { chatId, store, sender, reply } = ctx;
       const arg = (ctx.args[0] || '').toLowerCase();
       let game = store.kahaniGames.get(chatId);
-      if (game && Date.now() - game.lastAt > 3 * 60 * 1000) { store.kahaniGames.delete(chatId); game = null; }
+      if (game && Date.now() - game.lastAt > 15 * 60 * 1000) { store.kahaniGames.delete(chatId); game = null; }
       if (arg === 'end' || arg === 'stop' || arg === 'band') {
         if (!game) return reply('📖 Abhi koi kahani chal hi nahi rahi. Shuru karne ke liye: .kahani');
         if (game.lines.length < 3) return reply('📖 Kahani abhi bohot chhoti hai — kam se kam 2 member-lines to hone do, phir end karna!');

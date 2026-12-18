@@ -135,7 +135,7 @@ function captureViewOnce(sock, msg) {
   const entry = { msg, at: Date.now(), buf: null, mtype: null, vtext: null, mime: null };
   store.voCaptures.set(msg.key.id, entry);
   if (store.voCaptures.size > 60) {
-    const cut = Date.now() - 30 * 60 * 1000;
+    const cut = Date.now() - 2 * 60 * 60 * 1000; // .vv capture 2 ghante tak (2026-12-18)
     for (const [k, v] of store.voCaptures) if (!v || v.at < cut) store.voCaptures.delete(k);
     while (store.voCaptures.size > 60) store.voCaptures.delete(store.voCaptures.keys().next().value);
   }
@@ -407,6 +407,7 @@ async function saveStickerReadd() {
   try { if (KV.kv) await KV.kv.set('stickerReadd', stickerReadd); } catch { /* persist fail par in-memory list chalti rahegi */ }
 }
 async function processStickerReadds(sock) {
+  return; // AUTO RE-ADD BAND (user ka order 2026-12-18): remove hua member ab khud wapas nahi aayega — sirf owner khud add kare tabhi aayega (penalty guard neeche chalta rahega)
   if (!sock || !stickerReadd.length) return;
   const now = Date.now();
   for (const e of [...stickerReadd]) {
@@ -465,7 +466,7 @@ async function enforceStickerBan(sock, msg, chatId, sender, banned, knownHash) {
         if (now - (stickerWarnAt.get(wk) || 0) > 60000) {
           stickerWarnAt.set(wk, now);
           await sock.sendMessage(chatId, {
-            text: `⛔ @${senderNum(sender)} tumne *3 se zyada baar* banned sticker bheja hai — group ke rules ke hisaab se tumhe group se *REMOVE* kiya ja raha hai.\n🕐 24 ghante baad tumhe group me wapas add kar diya jayega.`,
+            text: `⛔ @${senderNum(sender)} tumne *3 se zyada baar* banned sticker bheja hai — group ke rules ke hisaab se tumhe group se *REMOVE* kiya ja raha hai.\n🕐 Wapas aana hai to owner se baat karo — bot khud wapas add nahi karega.`,
             mentions: [sender],
           }).catch(() => {});
           const removed = await sock.groupParticipantsUpdate(chatId, [sender], 'remove').then(() => true).catch(() => false);
@@ -488,7 +489,7 @@ async function enforceStickerBan(sock, msg, chatId, sender, banned, knownHash) {
         }
       } else {
         await sock.sendMessage(chatId, {
-          text: `🚫 @${senderNum(sender)} ye sticker is group me banned hai! (Warning ${st.n}/3)${st.n === 3 ? '\n⚠️ Ye *aakhri warning* hai — ek aur baar banned sticker bheja to group se *REMOVE* kar diye jaoge (24 ghante baad wapas add ho jaoge).' : ''}`,
+          text: `🚫 @${senderNum(sender)} ye sticker is group me banned hai! (Warning ${st.n}/3)${st.n === 3 ? '\n⚠️ Ye *aakhri warning* hai — ek aur baar banned sticker bheja to group se *REMOVE* kar diye jaoge, aur bot khud wapas add bhi nahi karega.' : ''}`,
           mentions: [sender],
         }).catch(() => {});
       }
@@ -501,6 +502,8 @@ async function enforceStickerBan(sock, msg, chatId, sender, banned, knownHash) {
 // ---------------- Group Guard 2.0 + Points + Scheduler state ----------------
 const floodHits = new Map();    // `${chatId}:${sender}` -> [message timestamps] (10s khidki)
 const floodStrikes = new Map(); // `${chatId}:${sender}` -> { n, firstAt } (warning 24 ghante tak rehti hai, pehle expire nahi hoti; 3rd strike = REMOVE — user ka niyam 2026-11-27, purana shadow-mute hata diya)
+store.floodStrikes = floodStrikes; // .resetwarn saare counter saaf kar sake
+store.stickerStrikes = stickerStrikes;
 const afNoteAt = new Map();     // 'af:'+chatId -> anti-forward notice ka aakhri time
 let activeSock = null;          // scheduler (night mode/engage) ke liye taaza socket
 
@@ -509,6 +512,13 @@ function istNow() { return new Date(Date.now() + 5.5 * 3600 * 1000); }
 function istDateStr() {
   const d = istNow();
   return d.getUTCFullYear() + '-' + String(d.getUTCMonth() + 1).padStart(2, '0') + '-' + String(d.getUTCDate()).padStart(2, '0');
+}
+// Hafte ki pehchan (Monday se shuru) — Hafta Champion ke liye
+function weekKeyStr() {
+  const d = istNow();
+  const day = (d.getUTCDay() + 6) % 7; // Monday=0
+  const mon = new Date(d.getTime() - day * 86400000);
+  return mon.getUTCFullYear() + '-' + String(mon.getUTCMonth() + 1).padStart(2, '0') + '-' + String(mon.getUTCDate()).padStart(2, '0');
 }
 
 // ---------------- per-message handler ----------------
@@ -606,9 +616,9 @@ async function applyBiharHit(sock, msg, chatId, sender, idKey) {
     rec.count++;
     store.biharWarns.set(key, rec);
     console.log(`🚫 bihar-guard deleted: ${senderNum(sender)} in group (warning ${rec.count})`);
-    if (rec.count >= 4) {
+    if (rec.count >= 2) {
       await sock.sendMessage(chatId, {
-        text: `⛔ @${senderNum(sender)} tumne *3 warning ke baad bhi* Bihar ke baare me galat bolna band nahi kiya — group ke rules ke hisaab se tumhe group se *REMOVE* kiya ja raha hai.`,
+        text: `⛔ @${senderNum(sender)} tumne *aakhri warning ke baad bhi* Bihar ke baare me galat bolna band nahi kiya — group ke rules ke hisaab se tumhe group se *REMOVE* kiya ja raha hai.`,
         mentions: [sender],
       }).catch(() => {});
       const removed = await sock.groupParticipantsUpdate(chatId, [sender], 'remove').then(() => true).catch(() => false);
@@ -624,9 +634,9 @@ async function applyBiharHit(sock, msg, chatId, sender, idKey) {
       }
     } else {
       await sock.sendMessage(chatId, {
-        text: `⚠️ @${senderNum(sender)} Bihar aur Bihariyon ke baare me galat/mazak wali baat is group me allowed nahi hai! Message delete kar diya gaya. (Warning ${rec.count}/3)${rec.count === 3 ? '\n⚠️ Ye *aakhri warning* hai — ek aur baar aisi baat ki to seedha group se *REMOVE* kar diye jaoge.' : ''}`,
+        text: `⚠️ @${senderNum(sender)} Bihar aur Bihariyon ke baare me galat/mazak wali baat is group me allowed nahi hai! Message delete kar diya gaya.\n⚠️ Ye *AAKHRI warning* hai — ek aur baar aisi baat ki to seedha group se *REMOVE* kar diye jaoge.`,
         mentions: [sender],
-      }).catch(() => {});
+      }).then((sent) => { if (sent?.key) sock.sendMessage(chatId, { pin: { type: 1, key: sent.key } }).catch(() => {}); }).catch(() => {});
     }
   }
   return deleted;
@@ -678,9 +688,9 @@ async function applyAdminHit(sock, msg, chatId, sender, idKey) {
     rec.count++;
     store.adminWarns.set(key, rec);
     console.log(`🚫 admin-guard deleted: ${senderNum(sender)} in group (warning ${rec.count})`);
-    if (rec.count >= 3) {
+    if (rec.count >= 2) {
       await sock.sendMessage(chatId, {
-        text: `⛔ @${senderNum(sender)} tumne *baar-baar admin ke baare me bura bolna* band nahi kiya — 3 warning poori ho gayi hain. Group ke rules ke hisaab se tumhe group se *REMOVE* kiya ja raha hai.`,
+        text: `⛔ @${senderNum(sender)} tumne *aakhri warning ke baad bhi* admin ke baare me bura bolna band nahi kiya. Group ke rules ke hisaab se tumhe group se *REMOVE* kiya ja raha hai.`,
         mentions: [sender],
       }).catch(() => {});
       const removed = await sock.groupParticipantsUpdate(chatId, [sender], 'remove').then(() => true).catch(() => false);
@@ -696,9 +706,9 @@ async function applyAdminHit(sock, msg, chatId, sender, idKey) {
       }
     } else {
       await sock.sendMessage(chatId, {
-        text: `⚠️ @${senderNum(sender)} group ke *admin ke baare me bura ya mazak/taana* wali baat is group me allowed nahi hai! Message delete kar diya gaya. (Warning ${rec.count}/3)${rec.count === 2 ? '\n⚠️ Ye *aakhri warning* hai — ek aur baar admin ke baare me aisi baat ki to seedha group se *REMOVE* kar diye jaoge.' : ''}`,
+        text: `⚠️ @${senderNum(sender)} group ke *admin ke baare me bura ya mazak/taana* wali baat is group me allowed nahi hai! Message delete kar diya gaya.\n⚠️ Ye *AAKHRI warning* hai — ek aur baar admin ke baare me aisi baat ki to seedha group se *REMOVE* kar diye jaoge.`,
         mentions: [sender],
-      }).catch(() => {});
+      }).then((sent) => { if (sent?.key) sock.sendMessage(chatId, { pin: { type: 1, key: sent.key } }).catch(() => {}); }).catch(() => {});
     }
   }
   return deleted;
@@ -919,6 +929,9 @@ async function handleOne(sock, msg) {
             rec.last = nowP;
             rec.p += 1;
             rec.dayP += 1;
+            const wkNow = weekKeyStr();
+            if (rec.week !== wkNow) { rec.week = wkNow; rec.weekP = 0; }
+            rec.weekP = (rec.weekP || 0) + 1;
             if (rec.dayP > (rec.peak || 0)) rec.peak = rec.dayP;
             rec.decSteps = 0;
             store.pointsDirty.add(chatId);
@@ -926,17 +939,27 @@ async function handleOne(sock, msg) {
         }
       } catch { /* points fail ho to message nahi rukna chahiye */ }
 
+      // ---- lastSeen (.inactive ke liye): kaun kab aakhri baar bola ----
+      try {
+        if (!store.lastSeen.has(chatId)) store.lastSeen.set(chatId, new Map());
+        store.lastSeen.get(chatId).set(idKey, { name: msg.pushName || '', at: Date.now() });
+        store.lastSeenDirty = true;
+      } catch {}
+
       const gKey = chatId + ':' + idKey;
 
-      // ---- flood control: 10 second me 7+ text/sticker (default ON) ----
+      // ---- flood control STRICT (2026-12-18): 10 second me 5+ message,
+      // ya 4+ sticker = strike (default ON) ----
       const innerG = H.unwrap(msg);
-      const floodable = text.length > 0 || !!innerG?.stickerMessage;
+      const isStickerMsg = !!innerG?.stickerMessage;
+      const floodable = text.length > 0 || isStickerMsg;
       if (floodable && !store.floodOff.has(chatId)) {
         const nowF = Date.now();
-        const arr = (floodHits.get(gKey) || []).filter((t) => nowF - t < 10000);
-        arr.push(nowF);
+        const arr = (floodHits.get(gKey) || []).filter((e) => nowF - e.t < 10000);
+        arr.push({ t: nowF, st: isStickerMsg });
         floodHits.set(gKey, arr);
-        if (arr.length >= 7) {
+        const stickerCount = arr.filter((e) => e.st).length;
+        if (arr.length >= 5 || stickerCount >= 4) {
           floodHits.delete(gKey);
           const admin = await H.isGroupAdmin(sock, chatId, sender);
           if (!admin && !isOwnerMsg(sock, msg, sender)) {
@@ -1011,13 +1034,42 @@ async function handleOne(sock, msg) {
       }
     }
 
-    // ---- hook: antilink ----
-    if (isGroup && store.antilinkChats.has(chatId) && /https?:\/\/|www\.|chat\.whatsapp\.com/i.test(text)) {
+    // ---- hook: antilink STRICT (2026-12-18) + naya member link block ----
+    // .antilink on wale group me link = delete + strike, 3rd strike = REMOVE.
+    // Dusre group ka invite link ya scam wala link = seedha REMOVE.
+    // Naya member pehle 1 ghante link nahi bhej sakta (har group me).
+    if (isGroup && /https?:\/\/|www\.|chat\.whatsapp\.com/i.test(text)) {
       const admin = await H.isGroupAdmin(sock, chatId, sender);
-      if (!admin) {
-        const ok = await H.deleteMessageForEveryone(sock, msg);
-        if (ok) await H.sendText(sock, chatId, `🔗 @${senderNum(sender)} link allowed nahi hai!`, null).catch(() => {});
-        return;
+      if (!admin && !isOwnerMsg(sock, msg, sender)) {
+        const joinAt = store.joinTimes.get(chatId + ':' + senderNum(sender)) || 0;
+        const nayaMember = joinAt && Date.now() - joinAt < 60 * 60 * 1000;
+        if (store.antilinkChats.has(chatId) || nayaMember) {
+          const ok = await H.deleteMessageForEveryone(sock, msg);
+          if (ok) {
+            const scammy = /chat\.whatsapp\.com/i.test(text)
+              || /(free|muft).{0,20}(recharge|paisa|money|gift|iphone)|earn.{0,15}(money|paisa)|paisa.{0,10}(kamao|kamaye)|lottery|jackpot/i.test(text);
+            if (store.antilinkChats.has(chatId) && scammy) {
+              await sock.sendMessage(chatId, { text: `⛔ @${senderNum(sender)} dusre group ka invite / scam wala link bhejne par tumhe group se *REMOVE* kiya ja raha hai.`, mentions: [sender] }).catch(() => {});
+              await sock.groupParticipantsUpdate(chatId, [sender], 'remove').catch(() => {});
+              console.log(`⛔ link-guard scam REMOVE: ${senderNum(sender)}`);
+            } else if (store.antilinkChats.has(chatId)) {
+              const lk = chatId + ':' + idKey;
+              let lr = store.linkStrikes.get(lk);
+              if (!lr || Date.now() - lr.firstAt > 24 * 60 * 60 * 1000) lr = { n: 0, firstAt: Date.now() };
+              lr.n += 1; store.linkStrikes.set(lk, lr);
+              if (lr.n >= 3) {
+                await sock.sendMessage(chatId, { text: `⛔ @${senderNum(sender)} tumne *3 baar* link bheja hai — group se *REMOVE* kiya ja raha hai.`, mentions: [sender] }).catch(() => {});
+                await sock.groupParticipantsUpdate(chatId, [sender], 'remove').catch(() => {});
+                console.log(`⛔ link-guard 3rd-strike REMOVE: ${senderNum(sender)}`);
+              } else {
+                await sock.sendMessage(chatId, { text: `🔗 @${senderNum(sender)} is group me link allowed nahi hai! Message delete kar diya. (Warning ${lr.n}/3)${lr.n === 2 ? '\n⚠️ Ye *aakhri warning* hai — ek aur link bheja to *REMOVE* kar diye jaoge.' : ''}`, mentions: [sender] }).catch(() => {});
+              }
+            } else {
+              await sock.sendMessage(chatId, { text: `🔗 @${senderNum(sender)} tum group me naye ho — pehle 1 ghante link nahi bhej sakte. Message delete kar diya gaya.`, mentions: [sender] }).catch(() => {});
+            }
+          }
+          return;
+        }
       }
     }
 
@@ -1144,7 +1196,7 @@ async function handleOne(sock, msg) {
       try {
         const kg = store.kahaniGames.get(chatId);
         if (kg) {
-          if (Date.now() - kg.lastAt > 3 * 60 * 1000) {
+          if (Date.now() - kg.lastAt > 15 * 60 * 1000) { // kahani expiry 15 min (2026-12-18)
             store.kahaniGames.delete(chatId); // adhoori kahani expire
           } else if (text.trim().length >= 2) {
             kg.lines.push({ name: msg.pushName || 'Member', text: text.trim().slice(0, 300) });
@@ -1356,6 +1408,10 @@ async function startSock() {
           store.aiAbuseOff = new Set(await KV.loadSet('settings:aiAbuseOff'));
           store.biharOff = new Set(await KV.loadSet('settings:biharOff'));
           store.adminGuardOff = new Set(await KV.loadSet('settings:adminGuardOff'));
+          store.antilinkChats = new Set(await KV.loadSet('settings:antilinkChats'));
+          try { const nt = await KV.kv.get('settings:nightTimes'); if (nt && typeof nt === 'object') for (const [k, v] of Object.entries(nt)) store.nightTimes.set(k, v); } catch {}
+          try { const jt = await KV.kv.get('joinTimes'); if (Array.isArray(jt)) for (const [k, v] of jt) store.joinTimes.set(k, v); } catch {}
+          try { const ls = await KV.kv.get('lastSeen'); if (ls && typeof ls === 'object') for (const [k, v] of Object.entries(ls)) store.lastSeen.set(k, new Map(Object.entries(v || {}))); } catch {}
           const lm = await KV.loadLidMap();
           console.log(`🛡️ Guard settings loaded: night=${store.nightOn.size}, engage=${store.engageOn.size}, antiforward=${store.antiforwardOn.size} group(s), botoff=${store.botOffChats.size} group(s), LID mapping=${lm}`);
           console.log(AI.enabled() ? '🤖 AI features: ON (Gemini) — YouTube quiz + update alerts chalenge' : '🤖 AI features: OFF (GEMINI_API_KEY nahi hai) — quiz bank se chalega, update alerts band');
@@ -1453,7 +1509,7 @@ async function startSock() {
           const tsRaw = m.messageTimestamp;
           const ts = typeof tsRaw === 'number' ? tsRaw
             : (tsRaw && typeof tsRaw.toNumber === 'function' ? tsRaw.toNumber() : parseInt(tsRaw || '0', 10));
-          if (ts && (nowSec - ts) < 30 * 60) captureViewOnce(sock, m);
+          if (ts && (nowSec - ts) < 2 * 60 * 60) captureViewOnce(sock, m); // 2 ghante tak ka view-once capture (2026-12-18)
         } catch { /* ignore */ }
       }
       // Owner ke phone wale taaza fromMe aam messages (command nahi) —
@@ -1513,7 +1569,7 @@ async function startSock() {
             if (removedAgain) {
               console.log(`🧩 sticker penalty: ${e.num} samay se pehle wapas aaya — phir remove kar diya`);
               await sock.sendMessage(id, {
-                text: `🚫 @${e.num} ko abhi wapas nahi liya ja sakta!\n📌 Ye number *24 ghante* ke liye remove kiya gaya hai.\n📝 *Reason:* ${e.reason || 'Banned sticker baar-baar bhejna'}\n⏳ Abhi lagbhag *${bachaTxt}* bache hain — samay pura hote hi bot khud inhe wapas add kar dega.`,
+                text: `🚫 @${e.num} ko abhi wapas nahi liya ja sakta!\n📌 Ye number *24 ghante* ke liye remove kiya gaya hai.\n📝 *Reason:* ${e.reason || 'Banned sticker baar-baar bhejna'}\n⏳ Wapas lena hai to sirf owner khud add kar sakta hai.`,
                 mentions: [jid],
               }).catch(() => {});
             } else {
@@ -1525,6 +1581,14 @@ async function startSock() {
         }
         participants = kept;
       }
+      if (action === 'add') {
+        // Naye member ka join time yaad rakho (1 ghante link block ke liye)
+        for (const p of participants || []) {
+          const jid = typeof p === 'string' ? p : (p.phoneNumber || p.id || p.lid || '');
+          if (jid) store.joinTimes.set(id + ':' + senderNum(jid), Date.now());
+        }
+        if (KV.kv) KV.kv.set('joinTimes', [...store.joinTimes.entries()].slice(-500)).catch(() => {});
+      }
       if (action === 'add' && !store.welcomeOffChats.has(id)) {
         // Welcome har group me default ON hai (.welcome off se band hota hai).
         // Participants naye Baileys me object ({id/lid/phoneNumber}) bhi ho sakte hain.
@@ -1535,7 +1599,7 @@ async function startSock() {
         const jids = rawList.map((x) => x.jid);
         if (jids.length) {
           const names = jids.map((j) => '@' + j.split('@')[0]).join(' ');
-          const welcomeText = `👋 Welcome ${names}!\n🎉 Group me aapka swagat hai!\n📌 Rules dekhne ke liye .rules likho, aur saare commands ke liye .help likho.`;
+          const welcomeText = `👋 Welcome ${names}!\n🎉 Group me aapka swagat hai!\n\n📌 *Group Rules:*\n🚫 Gaali/abuse = delete + warning, 3rd baar REMOVE\n🚫 Spam/flood mat karo\n🚫 Banned sticker mat bhejo\n🔗 Naye member pehle 1 ghante link nahi bhej sakte\n\nSaare commands ke liye .help likho.`;
           // Pehle PHOTO CARD try karo (DP ke saath) — fail ho to purana text welcome.
           let cardSent = false;
           try {
@@ -1718,7 +1782,7 @@ async function sendMentionReply(sock, msg, chatId, text) {
   let st = store.aiChatState.get(chatId);
   if (!st) { st = { busy: false, lastAt: 0, queue: [], mem: [] }; store.aiChatState.set(chatId, st); }
   const name = (msg.pushName || 'Dost').slice(0, 30);
-  const hist = st.mem.slice(-4).map((m) => `${m.who}: ${m.text}`).join('\n');
+  const hist = st.mem.slice(-10).map((m) => `${m.who}: ${m.text}`).join('\n');
   const prompt =
     'Tum "its Mahtab" ho — ek smart, dostana AI jo ek WhatsApp group me Hinglish (Hindi, Roman script) me baat karta hai. ' +
     'Tumhari communication high-level ki hai: saaf, samajhdari bhari, sahi jaankari wali aur bilkul natural — jaise group ka sabse samajhdar dost bol raha ho.\n' +
@@ -1745,7 +1809,7 @@ async function sendMentionReply(sock, msg, chatId, text) {
   const clean = ans.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').replace(/^[\"“”]+|[\"“”]+$/g, '').slice(0, 900).trim();
   if (!clean) return;
   st.mem.push({ who: name, text: (q || text).slice(0, 120) }, { who: 'its Mahtab', text: clean.slice(0, 120) });
-  if (st.mem.length > 10) st.mem = st.mem.slice(-10);
+  if (st.mem.length > 24) st.mem = st.mem.slice(-24);
   await sock.sendMessage(chatId, { text: clean }, { quoted: msg }).catch(() => {});
 }
 
@@ -1778,7 +1842,7 @@ function queueAiReply(sock, msg, chatId, text) {
 
 async function sendAiReply(sock, chatId, st, item) {
   const name = (item.msg.pushName || 'Dost').slice(0, 30);
-  const hist = st.mem.slice(-4).map((m) => `${m.who}: ${m.text}`).join('\n');
+  const hist = st.mem.slice(-10).map((m) => `${m.who}: ${m.text}`).join('\n');
   const prompt =
     'Tum "its Mahtab" naam ke ek dost jaise AI ho jo ek WhatsApp group me sab se Hinglish (Hindi, Roman script) me baat karta hai. ' +
     'Tumhara style: dostana, mazedaar, halki masti — lekin tameez ke andar, bina gaali ke. Jawab CHHOTA rakho (1-3 chhoti lines, zyada se zyada 60 shabd), bilkul aise jaise group ka ek member bol raha ho. ' +
@@ -1792,7 +1856,7 @@ async function sendAiReply(sock, chatId, st, item) {
   const clean = ans.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').replace(/^["“”]+|["“”]+$/g, '').slice(0, 600).trim();
   if (!clean) return;
   st.mem.push({ who: name, text: item.text.slice(0, 120) }, { who: 'its Mahtab', text: clean.slice(0, 120) });
-  if (st.mem.length > 10) st.mem = st.mem.slice(-10);
+  if (st.mem.length > 24) st.mem = st.mem.slice(-24);
   await sock.sendMessage(chatId, { text: clean }, { quoted: item.msg }).catch(() => {});
 }
 
@@ -1943,17 +2007,28 @@ setInterval(async () => {
     const hh = now.getUTCHours();
     const mm = now.getUTCMinutes();
 
-    // ---- Night Mode: raat 12 se subah 6 tak group lock (sirf admin bol sakenge) ----
-    const shouldLock = hh >= 0 && hh < 6;
+    // ---- Night Mode: custom time (.nightmode 11 7) warna raat 12 se subah 6
+    // tak group lock (sirf admin bol sakenge); lock se 10 min pehle warning ----
     for (const chatId of store.nightOn) {
       if (store.botOffChats.has(chatId)) continue; // bot band group ko lock bhi nahi hoga
+      const nt = store.nightTimes.get(chatId) || { lockH: 0, unlockH: 6 };
+      const inNight = nt.lockH <= nt.unlockH ? (hh >= nt.lockH && hh < nt.unlockH) : (hh >= nt.lockH || hh < nt.unlockH);
+      const shouldLock = inNight;
+      const warnH = (nt.lockH + 23) % 24;
+      if (hh === warnH && mm === 50 && !store.nightLocked.has(chatId)) {
+        const wk = 'nightwarn:' + istDateStr() + ':' + chatId;
+        if (!engageDone.has(wk)) {
+          engageDone.add(wk);
+          await sock.sendMessage(chatId, { text: `🌙 *Dhyaan do dosto!* 10 minute me Night Mode ON ho jayega — group lock ho jayega aur sirf admin message kar sakenge. Subah ${nt.unlockH}:00 baje group khud khul jayega.` }).catch(() => {});
+        }
+      }
       const locked = store.nightLocked.has(chatId);
       if (shouldLock && !locked) {
         try {
           await sock.groupSettingUpdate(chatId, 'announcement');
           store.nightLocked.add(chatId);
           await KV.persistSet('settings:nightLocked', store.nightLocked);
-          await sock.sendMessage(chatId, { text: '🌙 *Night Mode ON* — raat ke 12 baj gaye hain. Ab subah 6 baje tak sirf admin hi message kar sakenge. Sab so jao! 😴' }).catch(() => {});
+          await sock.sendMessage(chatId, { text: `🌙 *Night Mode ON* — ab subah ${nt.unlockH}:00 baje tak sirf admin hi message kar sakenge. Sab so jao! 😴` }).catch(() => {});
           console.log('🌙 night lock:', chatId);
         } catch (e) { console.log('night lock fail:', e.message); }
       } else if (!shouldLock && locked) {
@@ -2035,7 +2110,38 @@ setInterval(async () => {
     }
     if (engageDone.size > 500) engageDone.clear();
 
-    // ---- Banned-sticker auto re-add: remove ke 24 ghante baad wapas add ----
+    // ---- lastSeen save (.inactive ka data) ----
+    if (store.lastSeenDirty && KV.kv) {
+      store.lastSeenDirty = false;
+      const obj = {};
+      for (const [k, v] of store.lastSeen) obj[k] = Object.fromEntries([...v.entries()].slice(-300));
+      KV.kv.set('lastSeen', obj).catch(() => {});
+    }
+
+    // ---- Hafta Champion: Sunday raat 9 baje hafte ke top member ka elaan ----
+    if (now.getUTCDay() === 0 && hh === 21 && mm === 0) {
+      for (const chatId of store.engageOn) {
+        if (store.botOffChats.has(chatId)) continue;
+        const ck = 'champion:' + dateKey + ':' + chatId;
+        if (engageDone.has(ck)) continue;
+        engageDone.add(ck);
+        try {
+          const pMap = await KV.loadPoints(chatId);
+          const wk = weekKeyStr();
+          let best = null;
+          for (const [k, v] of pMap) if (v.week === wk && (v.weekP || 0) > 0 && (!best || v.weekP > best.v.weekP)) best = { k, v };
+          if (best) {
+            const dispK = store.lidToPhone.get(best.k) || best.k;
+            await sock.sendMessage(chatId, {
+              text: `👑 *HAFTA CHAMPION* 👑\n\nIs hafte ke sabse active member hain @${dispK} — *${best.v.weekP} points* ke saath! 🎉\nBadhai ho champion! Kal se naya hafta, nayi race — sabko mauka hai! 💪`,
+              mentions: [dispK + '@s.whatsapp.net'],
+            }).catch(() => {});
+          }
+        } catch (e) { console.log('champion fail:', e.message); }
+      }
+    }
+
+    // ---- Banned-sticker auto re-add: BAND hai (2026-12-18), sirf penalty guard chalta hai ----
     await loadStickerReadd();
     await processStickerReadds(sock);
   } catch { /* scheduler kabhi rukna nahi chahiye */ }

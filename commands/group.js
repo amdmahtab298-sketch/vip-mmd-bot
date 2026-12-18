@@ -264,9 +264,11 @@ module.exports = [
       const { args, chatId, store, reply } = ctx;
       if (args[0] === 'on') {
         store.antilinkChats.add(chatId);
-        await reply('🔗 Anti-link ON! Ab link bhejne wala delete hoga.');
+        await KV.persistSet('settings:antilinkChats', store.antilinkChats);
+        await reply('🔗 Anti-link ON (STRICT)!\n• Link = delete + warning, 3rd link par REMOVE\n• Dusre group ka invite / scam link = seedha REMOVE\n(admin/owner ko chhod kar)');
       } else {
         store.antilinkChats.delete(chatId);
+        await KV.persistSet('settings:antilinkChats', store.antilinkChats);
         await reply('🔗 Anti-link OFF!');
       }
     }
@@ -308,19 +310,21 @@ module.exports = [
   },
   {
     name: 'resetwarn', aliases: ['clearwarn'], category: 'Group',
-    desc: 'Kisi member ki anti-abuse warnings saaf karo', usage: '.resetwarn @user',
+    desc: 'Kisi member ki SAARE warnings saaf karo (gaali, flood, sticker, Bihar, admin, link)', usage: '.resetwarn @user',
     groupOnly: true, adminOnly: true,
     run: async (ctx) => {
       const { msg, args, chatId, store, reply } = ctx;
       const target = targetFrom(msg, args);
       if (!target) { await reply('❌ Kiski warnings saaf karu? .resetwarn @user'); return; }
-      const key = chatId + ':' + target;
-      if (store.abuseWarns.has(key)) {
-        store.abuseWarns.delete(key);
-        await reply('✅ Warnings saaf kar di gayi. Ab uski count 0 se shuru hogi.');
-      } else {
-        await reply('ℹ️ Is member ki koi warning nahi hai.');
-      }
+      // Saare counter saaf (2026-12-18): har map me dono pehchan (JID + number)
+      // wali key try karo, kyunki alag-alag guard alag key use karte hain.
+      const num = String(target).split('@')[0].split(':')[0];
+      const keys = [chatId + ':' + target, chatId + ':' + num, chatId + ':' + num + '@s.whatsapp.net'];
+      const maps = [store.abuseWarns, store.biharWarns, store.adminWarns, store.linkStrikes, store.floodStrikes, store.stickerStrikes].filter(Boolean);
+      let cleared = 0;
+      for (const m of maps) for (const k of keys) if (m.delete(k)) cleared++;
+      if (cleared) await reply(`✅ Saari warnings saaf kar di gayi (${cleared} counter reset). Ab uski ginati 0 se shuru hogi.`);
+      else await reply('ℹ️ Is member ki koi warning nahi hai.');
     }
   },
   {
@@ -507,7 +511,7 @@ module.exports = [
   },
   {
     name: 'nightmode', aliases: ['night'], category: 'Group',
-    desc: 'Night mode on/off — raat 12 se subah 6 group auto-lock (sirf admin bol sakenge)', usage: '.nightmode on/off',
+    desc: 'Night mode on/off — apna time bhi set karo: .nightmode 11 7 (raat 11 lock, subah 7 unlock)', usage: '.nightmode on/off ya .nightmode <lock ghanta> <unlock ghanta>',
     groupOnly: true, adminOnly: true,
     run: async (ctx) => {
       const { args, chatId, store, reply } = ctx;
@@ -515,11 +519,21 @@ module.exports = [
         store.nightOn.delete(chatId);
         await KV.persistSet('settings:nightOn', store.nightOn);
         await reply('🌙 Night mode OFF! (Agar group abhi bot ke lock me hai to agle check me khul jayega.)');
-      } else {
+        return;
+      }
+      const lockH = parseInt(args[0], 10), unlockH = parseInt(args[1], 10);
+      if (Number.isInteger(lockH) && Number.isInteger(unlockH) && lockH >= 0 && lockH <= 23 && unlockH >= 0 && unlockH <= 23 && lockH !== unlockH) {
+        store.nightTimes.set(chatId, { lockH, unlockH });
+        if (KV.kv) await KV.kv.set('settings:nightTimes', Object.fromEntries(store.nightTimes)).catch(() => {});
         store.nightOn.add(chatId);
         await KV.persistSet('settings:nightOn', store.nightOn);
-        await reply('🌙 Night mode ON! Har raat 12:00 baje group auto-lock ho jayega (sirf admin message kar sakenge) aur subah 6:00 baje khud khul jayega.\n(Bot ka group admin hona zaroori hai.)');
+        await reply(`🌙 Night mode ON — tumhare time par!\n🔒 Raat ${lockH}:00 baje group auto-lock (10 minute pehle warning bhi aayegi)\n🔓 Subah ${unlockH}:00 baje khud khul jayega\n(Bot ka group admin hona zaroori hai.)`);
+        return;
       }
+      store.nightOn.add(chatId);
+      await KV.persistSet('settings:nightOn', store.nightOn);
+      const nt = store.nightTimes.get(chatId) || { lockH: 0, unlockH: 6 };
+      await reply(`🌙 Night mode ON! Har raat ${nt.lockH}:00 baje group auto-lock ho jayega (sirf admin message kar sakenge, 10 minute pehle warning aayegi) aur subah ${nt.unlockH}:00 baje khud khul jayega.\nApna time set karna ho to: .nightmode 11 7\n(Bot ka group admin hona zaroori hai.)`);
     }
   },
   {
@@ -660,7 +674,8 @@ module.exports = [
       if (!rec || !myDayP) { await reply('🏆 Aaj tumhare abhi 0 points hain. Group me message karo, aaj ke points kamao! (Points roz reset hote hain)'); return; }
       const sorted = [...pMap.entries()].filter(([, v]) => v && v.day === todayStr && (v.dayP || 0) > 0).sort((a, b) => (b[1].dayP || 0) - (a[1].dayP || 0));
       const rank = sorted.findIndex(([k]) => k === foundKey) + 1;
-      await reply(`🏆 Tumhare aaj ke points: *${myDayP}*\n📊 Aaj ki rank: *#${rank}* (aaj kul ${sorted.length} active members me)\n💡 Points roz raat 12 baje reset hote hain — .top se aaj ka leaderboard dekho!`);
+      const lvl = myDayP >= 30 ? '🥇 Gold' : myDayP >= 20 ? '🥈 Silver' : myDayP >= 10 ? '🥉 Bronze' : '🌱 Beginner';
+      await reply(`🏆 Tumhare aaj ke points: *${myDayP}* (${lvl} level)\n📊 Aaj ki rank: *#${rank}* (aaj kul ${sorted.length} active members me)\n💡 Points roz raat 12 baje reset hote hain — .top se aaj ka leaderboard dekho!`);
     }
   },
   {
@@ -682,7 +697,8 @@ module.exports = [
       // Display hamesha ASLI number se (koi purani LID-key bachi ho to mapping se number dikhao)
       const disp = (k) => (store.lidToPhone && store.lidToPhone.get(k)) || k;
       const medals = ['🥇', '🥈', '🥉'];
-      const lines = sorted.map(([k, v], i) => `${medals[i] || (i + 1) + '.'} @${disp(k)} — *${v.dayP}* points`);
+      const lvlOf = (p) => p >= 30 ? '🥇Gold' : p >= 20 ? '🥈Silver' : p >= 10 ? '🥉Bronze' : '🌱';
+      const lines = sorted.map(([k, v], i) => `${medals[i] || (i + 1) + '.'} @${disp(k)} — *${v.dayP}* points ${lvlOf(v.dayP)}`);
       await ctx.sock.sendMessage(chatId, {
         text: `🏆 *Aaj ke Top ${sorted.length} — ${dateDisp}*\n\n${lines.join('\n')}\n\nYe list sirf AAJ ki activity ki hai — roz raat 12 baje reset ho jati hai. Kal phir se mauka hai! 💪`,
         mentions: sorted.map(([k]) => disp(k) + '@s.whatsapp.net'),
@@ -977,6 +993,28 @@ module.exports = [
       try {
         await reply('📌 Message pin ka API is version me stable nahi hai — WhatsApp me manually pin kar lo.');
       } catch (e) { /* reply itself failed, nothing more to do */ }
+    }
+  },
+  {
+    name: 'inactive', aliases: ['silent'], category: 'Group',
+    desc: '30 din se chup members ki list owner ko DM me bhejo (bot khud remove nahi karega)', usage: '.inactive',
+    groupOnly: true, adminOnly: true,
+    run: async (ctx) => {
+      const { sock, chatId, store, reply } = ctx;
+      const seen = store.lastSeen.get(chatId);
+      if (!seen || !seen.size) { await reply('ℹ️ Abhi tak kisi member ki activity record nahi hui hai. Kuch din baad try karo.'); return; }
+      const cut = Date.now() - 30 * 24 * 60 * 60 * 1000;
+      const list = [...seen.entries()].filter(([, v]) => v && v.at < cut).sort((a, b) => a[1].at - b[1].at);
+      if (!list.length) { await reply('✅ Koi bhi member 30 din se chup nahi hai. Sab active hain!'); return; }
+      const lines = list.slice(0, 50).map(([k, v], i) => {
+        const din = Math.floor((Date.now() - v.at) / 86400000);
+        const num = (store.lidToPhone && store.lidToPhone.get(k)) || k;
+        return `${i + 1}. ${v.name || 'Member'} (+${num}) — ${din} din se chup`;
+      });
+      const config = require('../config');
+      const ownerJid = String(config.ownerNumber).replace(/\D/g, '') + '@s.whatsapp.net';
+      await sock.sendMessage(ownerJid, { text: `😴 *Inactive Members Report*\nGroup: ${chatId}\n30 din se chup kul: *${list.length}* member\n\n${lines.join('\n')}\n\nBot khud kisi ko remove nahi karega — faisla tumhara hai.` }).catch(() => {});
+      await reply(`📩 ${list.length} inactive members ki list owner ko DM me bhej di gayi hai. Bot khud kisi ko remove nahi karega.`);
     }
   }
 ];
