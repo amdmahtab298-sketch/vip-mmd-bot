@@ -457,10 +457,9 @@ async function enforceStickerBan(sock, msg, chatId, sender, banned, knownHash) {
       // hai, lekin ginati har sticker par badhti rehti hai.
       const wk = chatId + ':' + sender;
       const now = Date.now();
-      let st = stickerStrikes.get(wk);
-      if (!st || now - st.firstAt > 24 * 60 * 60 * 1000) st = { n: 0, firstAt: now };
+      const st = warnRec(stickerStrikes, wk, 'n');
       st.n += 1;
-      stickerStrikes.set(wk, st);
+      saveWarnCounters();
       console.log(`🧩 sticker strike ${st.n}: ${senderNum(sender)}`);
       if (st.n >= 4) {
         if (now - (stickerWarnAt.get(wk) || 0) > 60000) {
@@ -489,7 +488,7 @@ async function enforceStickerBan(sock, msg, chatId, sender, banned, knownHash) {
         }
       } else {
         await sock.sendMessage(chatId, {
-          text: `🚫 @${senderNum(sender)} ye sticker is group me banned hai! (Warning ${st.n}/3)${st.n === 3 ? '\n⚠️ Ye *aakhri warning* hai — ek aur baar banned sticker bheja to group se *REMOVE* kar diye jaoge, aur bot khud wapas add bhi nahi karega.' : ''}`,
+          text: `🚫 @${senderNum(sender)} ye sticker is group me banned hai! (Warning ${st.n}/3 — ye warning aaj raat 12 baje tak rahegi)${st.n === 3 ? '\n⚠️ Ye *aakhri warning* hai — ek aur baar banned sticker bheja to group se *REMOVE* kar diye jaoge, aur bot khud wapas add bhi nahi karega.' : ''}`,
           mentions: [sender],
         }).catch(() => {});
       }
@@ -513,6 +512,49 @@ function istDateStr() {
   const d = istNow();
   return d.getUTCFullYear() + '-' + String(d.getUTCMonth() + 1).padStart(2, '0') + '-' + String(d.getUTCDate()).padStart(2, '0');
 }
+// ---- Warning ginati: points ki tarah DIN-BHAR rehti hai, raat 12 baje
+// (IST) expire hoti hai — user ka order 2026-12-19. Pehle 24h rolling window
+// thi aur counter sirf memory me tha, to restart/redeploy par warning 1 se
+// shuru ho jati thi. Ab har record par din ki mohar (day) lagti hai aur
+// ginati KV me save hoti hai, to restart par bhi warning nahi bhoolti.
+let warnSaveTimer = null;
+function saveWarnCounters() {
+  if (!KV.kv) return;
+  clearTimeout(warnSaveTimer);
+  warnSaveTimer = setTimeout(async () => {
+    try {
+      const today = istDateStr();
+      const dump = (m) => [...m.entries()].filter(([, v]) => v && v.day === today);
+      await KV.kv.set('warnCounters', {
+        abuse: dump(store.abuseWarns), bihar: dump(store.biharWarns),
+        admin: dump(store.adminWarns), flood: dump(floodStrikes),
+        sticker: dump(stickerStrikes),
+      });
+    } catch { /* save fail par memory wali ginati chalti rahegi */ }
+  }, 1500);
+}
+store.saveWarnCounters = saveWarnCounters; // .resetwarn ke baad bhi save ho
+async function loadWarnCounters() {
+  try {
+    if (!KV.kv) return;
+    const w = await KV.kv.get('warnCounters');
+    if (!w || typeof w !== 'object') return;
+    const today = istDateStr();
+    const fill = (arr, m) => { if (Array.isArray(arr)) for (const [k, v] of arr) if (v && v.day === today) m.set(k, v); };
+    fill(w.abuse, store.abuseWarns); fill(w.bihar, store.biharWarns);
+    fill(w.admin, store.adminWarns); fill(w.flood, floodStrikes);
+    fill(w.sticker, stickerStrikes);
+    console.log('⚠️ Warning counters loaded (aaj ke din ke)');
+  } catch { /* na mile to khaali se shuru */ }
+}
+// Ek warning record lao — din badal gaya ho (raat 12 baj gaye) to nayi ginati.
+function warnRec(map, key, field) {
+  const today = istDateStr();
+  let rec = map.get(key);
+  if (!rec || rec.day !== today) { rec = { [field]: 0, firstAt: Date.now(), day: today }; map.set(key, rec); }
+  return rec;
+}
+
 // Hafte ki pehchan (Monday se shuru) — Hafta Champion ke liye
 function weekKeyStr() {
   const d = istNow();
@@ -530,10 +572,9 @@ async function applyAbuseHit(sock, msg, chatId, sender, idKey) {
   if (deleted) {
     const key = chatId + ':' + idKey;
     const now = Date.now();
-    let rec = store.abuseWarns.get(key);
-    if (!rec || now - rec.firstAt > 24 * 60 * 60 * 1000) rec = { count: 0, firstAt: now };
+    const rec = warnRec(store.abuseWarns, key, 'count');
     rec.count++;
-    store.abuseWarns.set(key, rec);
+    saveWarnCounters();
     console.log(`🚫 abuse deleted: ${senderNum(sender)} in group (warning ${rec.count})`);
     // ---- RULE (user, 2026-11-27 FINAL): 3rd gaali = seedha REMOVE ----
     // Koi spam/seedhi nahi (purana .abusepunish system hata diya gaya).
@@ -560,7 +601,7 @@ async function applyAbuseHit(sock, msg, chatId, sender, idKey) {
       }
     } else {
       await sock.sendMessage(chatId, {
-        text: `🚫 @${senderNum(sender)} gaali-galoj allowed nahi hai! Message delete kar diya gaya. (Warning ${rec.count}/3)${rec.count === 2 ? '\n⚠️ Ye *aakhri warning* hai — ek aur gaali par seedha group se *REMOVE* kar diye jaoge.' : ''}`,
+        text: `🚫 @${senderNum(sender)} gaali-galoj allowed nahi hai! Message delete kar diya gaya. (Warning ${rec.count}/3 — ye warning aaj raat 12 baje tak rahegi)${rec.count === 2 ? '\n⚠️ Ye *aakhri warning* hai — ek aur gaali par seedha group se *REMOVE* kar diye jaoge.' : ''}`,
         mentions: [sender],
       }).catch(() => {});
     }
@@ -611,10 +652,9 @@ async function applyBiharHit(sock, msg, chatId, sender, idKey) {
   if (deleted) {
     const key = chatId + ':' + idKey;
     const now = Date.now();
-    let rec = store.biharWarns.get(key);
-    if (!rec || now - rec.firstAt > 24 * 60 * 60 * 1000) rec = { count: 0, firstAt: now };
+    const rec = warnRec(store.biharWarns, key, 'count');
     rec.count++;
-    store.biharWarns.set(key, rec);
+    saveWarnCounters();
     console.log(`🚫 bihar-guard deleted: ${senderNum(sender)} in group (warning ${rec.count})`);
     if (rec.count >= 2) {
       await sock.sendMessage(chatId, {
@@ -683,10 +723,9 @@ async function applyAdminHit(sock, msg, chatId, sender, idKey) {
   if (deleted) {
     const key = chatId + ':' + idKey;
     const now = Date.now();
-    let rec = store.adminWarns.get(key);
-    if (!rec || now - rec.firstAt > 24 * 60 * 60 * 1000) rec = { count: 0, firstAt: now };
+    const rec = warnRec(store.adminWarns, key, 'count');
     rec.count++;
-    store.adminWarns.set(key, rec);
+    saveWarnCounters();
     console.log(`🚫 admin-guard deleted: ${senderNum(sender)} in group (warning ${rec.count})`);
     if (rec.count >= 2) {
       await sock.sendMessage(chatId, {
@@ -964,10 +1003,9 @@ async function handleOne(sock, msg) {
           const admin = await H.isGroupAdmin(sock, chatId, sender);
           if (!admin && !isOwnerMsg(sock, msg, sender)) {
             H.deleteMessageForEveryone(sock, msg).catch(() => {});
-            let st = floodStrikes.get(gKey);
-            if (!st || nowF - st.firstAt > 24 * 60 * 60 * 1000) st = { n: 0, firstAt: nowF };
+            const st = warnRec(floodStrikes, gKey, 'n');
             st.n += 1;
-            floodStrikes.set(gKey, st);
+            saveWarnCounters();
             // RULE (user, 2026-11-27): spam strike 1-2 = sirf warning; 3rd strike
             // = warning ke saath seedha group se REMOVE. Purana shadow-mute
             // (10 min tak saare message auto-delete) usi ke order par HATA diya —
@@ -992,7 +1030,7 @@ async function handleOne(sock, msg) {
               }
             } else {
               await sock.sendMessage(chatId, {
-                text: `⚠️ @${senderNum(sender)} itne tez-tez message mat bhejo (spam/flood)! Warning ${st.n}/3${st.n === 2 ? '\n⚠️ Ye *aakhri warning* hai — ek aur baar spam kiya to seedha group se *REMOVE* kar diye jaoge.' : ' — teesri warning par group se *REMOVE* kar diye jaoge.'}`,
+                text: `⚠️ @${senderNum(sender)} itne tez-tez message mat bhejo (spam/flood)! Warning ${st.n}/3 (ye warning aaj raat 12 baje tak rahegi)${st.n === 2 ? '\n⚠️ Ye *aakhri warning* hai — ek aur baar spam kiya to seedha group se *REMOVE* kar diye jaoge.' : ' — teesri warning par group se *REMOVE* kar diye jaoge.'}`,
                 mentions: [sender],
               }).catch(() => {});
             }
@@ -1390,6 +1428,7 @@ async function startSock() {
           try { const nt = await KV.kv.get('settings:nightTimes'); if (nt && typeof nt === 'object') for (const [k, v] of Object.entries(nt)) store.nightTimes.set(k, v); } catch {}
           try { const jt = await KV.kv.get('joinTimes'); if (Array.isArray(jt)) for (const [k, v] of jt) store.joinTimes.set(k, v); } catch {}
           try { const ls = await KV.kv.get('lastSeen'); if (ls && typeof ls === 'object') for (const [k, v] of Object.entries(ls)) store.lastSeen.set(k, new Map(Object.entries(v || {}))); } catch {}
+          await loadWarnCounters();
           const lm = await KV.loadLidMap();
           console.log(`🛡️ Guard settings loaded: night=${store.nightOn.size}, engage=${store.engageOn.size}, antiforward=${store.antiforwardOn.size} group(s), botoff=${store.botOffChats.size} group(s), LID mapping=${lm}`);
           console.log(AI.enabled() ? '🤖 AI features: ON (Gemini) — YouTube quiz + update alerts chalenge' : '🤖 AI features: OFF (GEMINI_API_KEY nahi hai) — quiz bank se chalega, update alerts band');

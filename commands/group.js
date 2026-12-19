@@ -323,6 +323,7 @@ module.exports = [
       const maps = [store.abuseWarns, store.biharWarns, store.adminWarns, store.linkStrikes, store.floodStrikes, store.stickerStrikes].filter(Boolean);
       let cleared = 0;
       for (const m of maps) for (const k of keys) if (m.delete(k)) cleared++;
+      if (store.saveWarnCounters) store.saveWarnCounters();
       if (cleared) await reply(`✅ Saari warnings saaf kar di gayi (${cleared} counter reset). Ab uski ginati 0 se shuru hogi.`);
       else await reply('ℹ️ Is member ki koi warning nahi hai.');
     }
