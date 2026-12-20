@@ -7,6 +7,9 @@ const {
   fetchLatestWaWebVersion,
   jidNormalizedUser,
 } = require('@whiskeysockets/baileys');
+// Audio sticker (field 134) Baileys rc14 decode me gira deta tha — codec
+// sabse pehle lagao, socket banne se pehle (2026-12-20 fix).
+require('./lib/audioSticker').installAudioStickerCodec();
 const pino = require('pino');
 const qrcode = require('qrcode-terminal');
 const QRCode = require('qrcode'); // QR string -> PNG data URL (web UI QR tab ke liye)
@@ -101,6 +104,7 @@ function getText(msg) {
     inner.extendedTextMessage?.text ||
     inner.imageMessage?.caption ||
     inner.videoMessage?.caption ||
+    inner.documentMessage?.caption ||
     ''
   );
 }
@@ -436,7 +440,7 @@ async function processStickerReadds(sock) {
 let stickerJobs = 0;
 const MAX_STICKER_JOBS = 6;
 
-async function enforceStickerBan(sock, msg, chatId, sender, banned, knownHash) {
+async function enforceStickerBan(sock, msg, chatId, sender, banned, knownHash, idKey) {
   while (stickerJobs >= MAX_STICKER_JOBS) await new Promise((r) => setTimeout(r, 120));
   stickerJobs++;
   try {
@@ -445,6 +449,17 @@ async function enforceStickerBan(sock, msg, chatId, sender, banned, knownHash) {
     if (!hash || !banned.has(hash)) return;
     const admin = await H.isGroupAdmin(sock, chatId, sender);
     if (admin || isOwnerMsg(sock, msg, sender)) return;
+    // Bot khud admin na ho to delete hoga hi nahi — pehle admins ko khabar
+    // do (60s me ek baar), jhooti warning ginati mat badhao (2026-12-20 fix)
+    if (!(await H.isBotAdmin(sock, chatId))) {
+      const nk = chatId + ':botadmin';
+      if (Date.now() - (stickerWarnAt.get(nk) || 0) > 60000) {
+        stickerWarnAt.set(nk, Date.now());
+        await sock.sendMessage(chatId, { text: '⚠️ Banned sticker aaya hai, lekin bot is group me admin nahi hai — isliye delete nahi kar paya. Koi admin bot ko admin bana de, tabhi banned sticker auto-delete hoga.' }).catch(() => {});
+      }
+      console.log('🧩 banned sticker delete NAHI hua — bot group admin nahi hai');
+      return;
+    }
     const deleted = await H.deleteMessageForEveryone(sock, msg);
     if (deleted) {
       console.log(`🧩 banned sticker deleted: ${senderNum(sender)} in group`);
@@ -455,7 +470,7 @@ async function enforceStickerBan(sock, msg, chatId, sender, banned, knownHash) {
       // yaad rakhta hai aur 24 ghante baad bot use khud group me wapas ADD kar
       // deta hai. Remove wali ghosna/attempt burst me 60s me ek hi baar hoti
       // hai, lekin ginati har sticker par badhti rehti hai.
-      const wk = chatId + ':' + sender;
+      const wk = chatId + ':' + (idKey || sender); // canonical pehchan — .resetwarn se match kare
       const now = Date.now();
       const st = warnRec(stickerStrikes, wk, 'n');
       st.n += 1;
@@ -817,7 +832,7 @@ async function gfLightTouch(sock, msg) {
     const mid = msg.key && msg.key.id;
     if (!mid || seenMsgIds.has(mid)) return;
     seenMsgIds.add(mid);
-    if (seenMsgIds.size > 300) seenMsgIds.delete(seenMsgIds.values().next().value);
+    if (seenMsgIds.size > 2000) seenMsgIds.delete(seenMsgIds.values().next().value);
     const chatId = msg.key.remoteJid;
     if (!chatId || !chatId.endsWith('@g.us')) return; // sirf group
     if (store.botOffChats.has(chatId)) return;
@@ -841,7 +856,7 @@ async function handleOne(sock, msg) {
     if (mid) {
       if (seenMsgIds.has(mid)) return;
       seenMsgIds.add(mid);
-      if (seenMsgIds.size > 300) seenMsgIds.delete(seenMsgIds.values().next().value);
+      if (seenMsgIds.size > 2000) seenMsgIds.delete(seenMsgIds.values().next().value);
     }
     const chatId = msg.key.remoteJid;
     if (!chatId || chatId === 'status@broadcast') return;
@@ -921,77 +936,17 @@ async function handleOne(sock, msg) {
 
     // ================= GROUP GUARD 2.0 + POINTS =================
     if (isGroup && !msg.key.fromMe) {
-      // ---- points: har group message par +1 (5s me ek se zyada nahi — farming rok) ----
-      // Key hamesha ASLI phone number hogi — LID ki nakli ID kabhi nahi (usi se .top
-      // me galat country code dikhta tha). participantAlt mile to LID->number mapping
-      // seekho aur purani LID-key wali points entry asli number me mila do.
-      try {
-        const pk = H.pointsKeyFor(msg, sender, store.lidToPhone);
-        if (pk.key) {
-          const pMap = await KV.loadPoints(chatId);
-          if (pk.phone && pk.lidDigits && pk.lidDigits !== pk.key) {
-            if (store.lidToPhone.get(pk.lidDigits) !== pk.phone) {
-              store.lidToPhone.set(pk.lidDigits, pk.phone);
-              store.lidMapDirty = true;
-            }
-            const oldRec = pMap.get(pk.lidDigits);
-            if (oldRec) {
-              const into = pMap.get(pk.key) || { p: 0, name: '', day: '', dayP: 0, last: 0 };
-              into.p = (into.p || 0) + (oldRec.p || 0);
-              if (oldRec.day === istDateStr()) { into.day = oldRec.day; into.dayP = (into.dayP || 0) + (oldRec.dayP || 0); }
-              if (!into.name && oldRec.name) into.name = oldRec.name;
-              pMap.set(pk.key, into);
-              pMap.delete(pk.lidDigits);
-              store.pointsDirty.add(chatId);
-              console.log(`🏆 points merge: LID wali entry asli number ${pk.key} me milayi gayi`);
-            }
-          }
-          const nowP = Date.now();
-          let rec = pMap.get(pk.key);
-          if (!rec) { rec = { p: 0, name: '', day: '', dayP: 0, last: 0 }; pMap.set(pk.key, rec); }
-          if (msg.pushName) rec.name = msg.pushName;
-          const todayStr = istDateStr();
-          if (rec.day !== todayStr) { rec.day = todayStr; rec.dayP = 0; rec.peak = 0; rec.decSteps = 0; }
-          // Points HARD MODE (user ka order 2026-12-14: "algorithm hack kar
-          // do, log bahut-bahut points leke baith ja rahe hain"): gap ab
-          // score ke saath badhta hai — pehle 10 points par 90 second,
-          // 10-19 par 3 minute, 20-29 par 5 minute, 30 ke baad 10 minute.
-          // Din bhar me zyada se zyada 40 points hi kama sakte hain (cap).
-          // 40 tak pahunchne me hi ~3 ghante se zyada ki lagataar sahi-
-          // samay wali chatting lagegi. Koi notice/message nahi jata.
-          // peak = aaj ka sabse zyada score (decay ke floor ke liye).
-          const earnGap = rec.dayP >= 30 ? 600000
-            : rec.dayP >= 20 ? 300000
-            : rec.dayP >= 10 ? 180000
-            : 90000;
-          if (rec.dayP < 40 && nowP - (rec.last || 0) >= earnGap) {
-            rec.last = nowP;
-            rec.p += 1;
-            rec.dayP += 1;
-            const wkNow = weekKeyStr();
-            if (rec.week !== wkNow) { rec.week = wkNow; rec.weekP = 0; }
-            rec.weekP = (rec.weekP || 0) + 1;
-            if (rec.dayP > (rec.peak || 0)) rec.peak = rec.dayP;
-            rec.decSteps = 0;
-            store.pointsDirty.add(chatId);
-          }
-        }
-      } catch { /* points fail ho to message nahi rukna chahiye */ }
-
-      // ---- lastSeen (.inactive ke liye): kaun kab aakhri baar bola ----
-      try {
-        if (!store.lastSeen.has(chatId)) store.lastSeen.set(chatId, new Map());
-        store.lastSeen.get(chatId).set(idKey, { name: msg.pushName || '', at: Date.now() });
-        store.lastSeenDirty = true;
-      } catch {}
-
       const gKey = chatId + ':' + idKey;
 
-      // ---- flood control STRICT (2026-12-18): 10 second me 5+ message,
+      // ---- flood control STRICT (2026-12-18, fix 2026-12-20): ye block
+      // points se PEHLE chalta hai — pehle points ka DB load har message ko
+      // der se yahan lata tha, tez flood ki ginati bikhhar jati thi aur
+      // strike lagta hi nahi tha. Ab ginati message aate hi turant hoti hai.
+      // 10 second me 5+ message,
       // ya 4+ sticker = strike (default ON) ----
       const innerG = H.unwrap(msg);
       const isStickerMsg = !!innerG?.stickerMessage;
-      const floodable = text.length > 0 || isStickerMsg;
+      const floodable = text.length > 0 || isStickerMsg || !!(innerG && (innerG.imageMessage || innerG.videoMessage || innerG.audioMessage || innerG.documentMessage || innerG.contactMessage || innerG.locationMessage || innerG.pollCreationMessage)); // photo/video/voice flood bhi gina jayega (2026-12-20 fix — pehle sirf text/sticker ginta tha)
       if (floodable && !store.floodOff.has(chatId)) {
         const nowF = Date.now();
         const arr = (floodHits.get(gKey) || []).filter((e) => nowF - e.t < 10000);
@@ -1038,6 +993,74 @@ async function handleOne(sock, msg) {
           }
         }
       }
+
+      // ---- points: har group message par +1 (5s me ek se zyada nahi — farming rok) ----
+      // Key hamesha ASLI phone number hogi — LID ki nakli ID kabhi nahi (usi se .top
+      // me galat country code dikhta tha). participantAlt mile to LID->number mapping
+      // seekho aur purani LID-key wali points entry asli number me mila do.
+      try {
+        const pk = H.pointsKeyFor(msg, sender, store.lidToPhone);
+        if (pk.key) {
+          const pMap = await KV.loadPoints(chatId);
+          if (pk.phone && pk.lidDigits && pk.lidDigits !== pk.key) {
+            if (store.lidToPhone.get(pk.lidDigits) !== pk.phone) {
+              store.lidToPhone.set(pk.lidDigits, pk.phone);
+              store.lidMapDirty = true;
+            }
+            const oldRec = pMap.get(pk.lidDigits);
+            if (oldRec) {
+              const into = pMap.get(pk.key) || { p: 0, name: '', day: '', dayP: 0, last: 0 };
+              into.p = (into.p || 0) + (oldRec.p || 0);
+              if (oldRec.day === istDateStr()) { into.day = oldRec.day; into.dayP = (into.dayP || 0) + (oldRec.dayP || 0); into.peak = Math.max(into.peak || 0, oldRec.peak || 0); }
+              // Hafte ke points bhi merge karo — pehle weekP gayab ho jata tha,
+              // Hafta Champion ki ginati galat ho sakti thi (2026-12-20 fix)
+              if (oldRec.week && oldRec.week === weekKeyStr()) { into.week = oldRec.week; into.weekP = (into.weekP || 0) + (oldRec.weekP || 0); }
+              into.last = Math.max(into.last || 0, oldRec.last || 0);
+              if (!into.name && oldRec.name) into.name = oldRec.name;
+              pMap.set(pk.key, into);
+              pMap.delete(pk.lidDigits);
+              store.pointsDirty.add(chatId);
+              console.log(`🏆 points merge: LID wali entry asli number ${pk.key} me milayi gayi`);
+            }
+          }
+          const nowP = Date.now();
+          let rec = pMap.get(pk.key);
+          if (!rec) { rec = { p: 0, name: '', day: '', dayP: 0, last: 0 }; pMap.set(pk.key, rec); }
+          if (msg.pushName) rec.name = msg.pushName;
+          const todayStr = istDateStr();
+          if (rec.day !== todayStr) { rec.day = todayStr; rec.dayP = 0; rec.peak = 0; rec.decSteps = 0; }
+          // Points HARD MODE (user ka order 2026-12-14: "algorithm hack kar
+          // do, log bahut-bahut points leke baith ja rahe hain"): gap ab
+          // score ke saath badhta hai — pehle 10 points par 90 second,
+          // 10-19 par 3 minute, 20-29 par 5 minute, 30 ke baad 10 minute.
+          // Din bhar me zyada se zyada 40 points hi kama sakte hain (cap).
+          // 40 tak pahunchne me hi ~3 ghante se zyada ki lagataar sahi-
+          // samay wali chatting lagegi. Koi notice/message nahi jata.
+          // peak = aaj ka sabse zyada score (decay ke floor ke liye).
+          const earnGap = rec.dayP >= 30 ? 600000
+            : rec.dayP >= 20 ? 300000
+            : rec.dayP >= 10 ? 180000
+            : 90000;
+          if (rec.dayP < 40 && nowP - (rec.last || 0) >= earnGap) {
+            rec.last = nowP;
+            rec.p += 1;
+            rec.dayP += 1;
+            const wkNow = weekKeyStr();
+            if (rec.week !== wkNow) { rec.week = wkNow; rec.weekP = 0; }
+            rec.weekP = (rec.weekP || 0) + 1;
+            if (rec.dayP > (rec.peak || 0)) rec.peak = rec.dayP;
+            rec.decSteps = 0;
+            store.pointsDirty.add(chatId);
+          }
+        }
+      } catch { /* points fail ho to message nahi rukna chahiye */ }
+
+      // ---- lastSeen (.inactive ke liye): kaun kab aakhri baar bola ----
+      try {
+        if (!store.lastSeen.has(chatId)) store.lastSeen.set(chatId, new Map());
+        store.lastSeen.get(chatId).set(idKey, { name: msg.pushName || '', at: Date.now() });
+        store.lastSeenDirty = true;
+      } catch {}
 
       // ---- anti-forward: 'baar-baar forward' wala message delete (sirf ON wale groups) ----
       if (store.antiforwardOn.has(chatId)) {
@@ -1158,12 +1181,12 @@ async function handleOne(sock, msg) {
         if (banned && banned.size) {
           const hash = H.stickerHashFromContent(innerS);
           if (hash && banned.has(hash)) {
-            enforceStickerBan(sock, msg, chatId, sender, banned, hash); // await NAHI — pipeline tez rahe
+            enforceStickerBan(sock, msg, chatId, sender, banned, hash, idKey); // await NAHI — pipeline tez rahe
             return;
           }
           if (!hash) {
             // Pehchan content me nahi mili — download karke check background me hoga
-            enforceStickerBan(sock, msg, chatId, sender, banned, null); // await NAHI
+            enforceStickerBan(sock, msg, chatId, sender, banned, null, idKey); // await NAHI
             return;
           }
         }
@@ -1369,7 +1392,7 @@ async function startSock() {
       try {
         if (sent?.key?.id) {
           seenMsgIds.add(sent.key.id);
-          if (seenMsgIds.size > 300) seenMsgIds.delete(seenMsgIds.values().next().value);
+          if (seenMsgIds.size > 2000) seenMsgIds.delete(seenMsgIds.values().next().value);
         }
       } catch {}
       return sent;

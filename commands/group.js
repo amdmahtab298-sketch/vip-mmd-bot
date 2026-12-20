@@ -346,6 +346,12 @@ module.exports = [
       const set = store.blockedStickers.get(chatId);
       if (set.has(hash)) { await reply('ℹ️ Ye sticker is group me pehle se banned hai.'); return; }
       set.add(hash);
+      // Dusri pehchan: sticker file ke bytes ka hash bhi ban list me rakho —
+      // kabhi fileSha256 na mile to download karke bhi pehchana jayega
+      try {
+        const buf2 = await H.downloadRaw(sock, { key: msg.key, message: qm });
+        if (buf2) set.add(crypto.createHash('sha256').update(buf2).digest('hex'));
+      } catch { /* dusri pehchan na mile to pehli hi kaafi hai */ }
       await KV.persistStickerBlock(chatId);
       await reply(`🚫 Sticker ban ho gaya! Ab koi bhi member (admin/owner ko chhod kar) ye sticker bhejega to bot use auto-delete kar dega. (Is group me total banned: ${set.size})`);
     }
@@ -367,6 +373,10 @@ module.exports = [
       const set = store.blockedStickers.get(chatId);
       if (!set || !set.has(hash)) { await reply('ℹ️ Ye sticker is group me banned hi nahi hai.'); return; }
       set.delete(hash);
+      try {
+        const buf2 = await H.downloadRaw(sock, { key: msg.key, message: qm });
+        if (buf2) set.delete(crypto.createHash('sha256').update(buf2).digest('hex'));
+      } catch { /* ignore */ }
       await KV.persistStickerBlock(chatId);
       await reply(`✅ Sticker unban ho gaya! Ab ye sticker group me chalega. (Bache hue banned: ${set.size})`);
     }
