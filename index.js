@@ -2130,7 +2130,11 @@ setInterval(async () => {
       { key: 'active', hh: 20, mm: 0 },
     ];
     for (const slot of slots) {
-      if (hh !== slot.hh || mm !== slot.mm) continue;
+      // Catch-up window: scheduler kisi lambe kaam me atka ho to exact minute
+      // nikal jata tha aur elaan poora miss ho jata tha (2026-12-20 champion
+      // miss ki ek wajah yahi ho sakti hai). Ab 10 minute ke andar bhi chalega,
+      // engageDone dobara bhejne se rokega.
+      if (hh !== slot.hh || mm < slot.mm || mm >= slot.mm + 10) continue;
       for (const chatId of store.engageOn) {
         if (store.botOffChats.has(chatId)) continue; // bot band group me elaan/quiz nahi
         const doneKey = `${dateKey}:${slot.key}:${chatId}`;
@@ -2174,7 +2178,8 @@ setInterval(async () => {
     }
 
     // ---- Hafta Champion: Sunday raat 9 baje hafte ke top member ka elaan ----
-    if (now.getUTCDay() === 0 && hh === 21 && mm === 0) {
+    if (now.getUTCDay() === 0 && hh === 21 && mm < 10) {
+      if (!store.engageOn.size) console.log('👑 Hafta Champion: koi group engage-ON nahi hai — elaan kahin nahi gaya (.engage on karo)');
       for (const chatId of store.engageOn) {
         if (store.botOffChats.has(chatId)) continue;
         const ck = 'champion:' + dateKey + ':' + chatId;
@@ -2191,6 +2196,9 @@ setInterval(async () => {
               text: `👑 *HAFTA CHAMPION* 👑\n\nIs hafte ke sabse active member hain @${dispK} — *${best.v.weekP} points* ke saath! 🎉\nBadhai ho champion! Kal se naya hafta, nayi race — sabko mauka hai! 💪`,
               mentions: [dispK + '@s.whatsapp.net'],
             }).catch(() => {});
+            console.log('👑 Hafta Champion elaan gaya:', chatId, dispK, best.v.weekP);
+          } else {
+            console.log('👑 Hafta Champion: is group me hafte ke points hi nahi mile — elaan nahi gaya:', chatId);
           }
         } catch (e) { console.log('champion fail:', e.message); }
       }

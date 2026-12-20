@@ -548,6 +548,27 @@ module.exports = [
     }
   },
   {
+    name: 'champion', aliases: ['haftachampion'], category: 'Group',
+    desc: 'Hafta Champion ka elaan abhi karo (hafte ke sabse active member)', usage: '.champion',
+    groupOnly: true, adminOnly: true,
+    run: async (ctx) => {
+      const { sock, chatId, store, reply } = ctx;
+      const pMap = await KV.loadPoints(chatId);
+      // IST hafte ki pehchan (Monday se shuru) — index.js ke weekKeyStr jaisi
+      const d = new Date(Date.now() + 5.5 * 3600 * 1000);
+      const mon = new Date(d.getTime() - ((d.getUTCDay() + 6) % 7) * 86400000);
+      const wk = mon.getUTCFullYear() + '-' + String(mon.getUTCMonth() + 1).padStart(2, '0') + '-' + String(mon.getUTCDate()).padStart(2, '0');
+      let best = null;
+      for (const [k, v] of pMap) if (v.week === wk && (v.weekP || 0) > 0 && (!best || v.weekP > best.v.weekP)) best = { k, v };
+      if (!best) { await reply('👑 Is hafte ke points abhi kisi ke paas nahi hain — champion ka elaan nahi ho sakta. Group me active raho, points kamao!'); return; }
+      const dispK = store.lidToPhone.get(best.k) || best.k;
+      await sock.sendMessage(chatId, {
+        text: `👑 *HAFTA CHAMPION* 👑\n\nIs hafte ke sabse active member hain @${dispK} — *${best.v.weekP} points* ke saath! 🎉\nBadhai ho champion! Kal se naya hafta, nayi race — sabko mauka hai! 💪`,
+        mentions: [dispK + '@s.whatsapp.net'],
+      });
+    }
+  },
+  {
     name: 'engage', aliases: [], category: 'Group',
     desc: 'Auto-engage on/off — roz 8am good morning, 1pm quiz poll, 8pm sabse active member', usage: '.engage on/off',
     groupOnly: true, adminOnly: true,
@@ -560,7 +581,7 @@ module.exports = [
       } else {
         store.engageOn.add(chatId);
         await KV.persistSet('settings:engageOn', store.engageOn);
-        await reply('🎯 Auto-engage ON!\n🌅 Subah 8:00 — Good morning message\n🧠 Dopahar 1:00 — Quiz poll\n🏆 Raat 8:00 — Aaj ke sabse active member ka elaan');
+        await reply('🎯 Auto-engage ON!\n🌅 Subah 8:00 — Good morning message\n🧠 Dopahar 1:00 — Quiz poll\n🏆 Raat 8:00 — Aaj ke sabse active member ka elaan\n👑 Sunday raat 9:00 — Hafta Champion ka elaan');
       }
     }
   },
