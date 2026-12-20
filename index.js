@@ -327,7 +327,7 @@ function savageHit(text) {
   }
   for (const p of ADULT_FORMS) {
     for (const f of p.forms) {
-      if (f.length >= 7 && (n.includes(f) || c.includes(collapseAbuse(f)))) return { tag: 'adult', name: p.name };
+      if (f.length >= 6 && (n.includes(f) || c.includes(collapseAbuse(f)))) return { tag: 'adult', name: p.name };
     }
   }
   return null;
