@@ -307,13 +307,27 @@ const SAVAGE_REPLIES = {
     '🪪 @U Johnny Sins — ek banda, sau pehchan. Tu pehle apni ek pehchan bana le, phir naam lena! 😂',
   ],
 };
+// Top-100 adult actress naam filter (user ka order 2026-12-20) — Johnny
+// Sins wala hi system: naam aaya to delete + savage reply. Poora naam hi
+// chalega, akela pehla naam nahi.
+const { ADULT_NAMES, ADULT_NAME_VARIANTS, ADULT_REPLIES } = require('./lib/adultNames');
+const ADULT_FORMS = [];
+for (const name of ADULT_NAMES) {
+  const base = normalizeAbuseText(name);
+  ADULT_FORMS.push({ name, forms: [base, ...((ADULT_NAME_VARIANTS[name] || []).map(normalizeAbuseText))] });
+}
 function savageHit(text) {
   if (!text) return null;
   const n = normalizeAbuseText(text);
   const c = collapseAbuse(n);
   for (const p of SAVAGE_NAMES) {
     for (const f of p.forms) {
-      if (n.includes(f) || c.includes(collapseAbuse(f))) return p.tag;
+      if (n.includes(f) || c.includes(collapseAbuse(f))) return { tag: p.tag, name: p.tag === 'mia' ? 'Mia Khalifa' : 'Johnny Sins' };
+    }
+  }
+  for (const p of ADULT_FORMS) {
+    for (const f of p.forms) {
+      if (f.length >= 7 && (n.includes(f) || c.includes(collapseAbuse(f)))) return { tag: 'adult', name: p.name };
     }
   }
   return null;
@@ -1162,9 +1176,10 @@ async function handleOne(sock, msg) {
         const admin = await H.isGroupAdmin(sock, chatId, sender);
         if (!admin && !isOwnerMsg(sock, msg, sender)) {
           await H.deleteMessageForEveryone(sock, msg);
-          const lines = SAVAGE_REPLIES[hit];
-          const line = lines[Math.floor(Math.random() * lines.length)].replace('@U', '@' + senderNum(sender));
-          console.log(`😂 savage reply (${hit}): ${senderNum(sender)} in group`);
+          const lines = hit.tag === 'adult' ? ADULT_REPLIES : SAVAGE_REPLIES[hit.tag];
+          const line = lines[Math.floor(Math.random() * lines.length)]
+            .replace('@U', '@' + senderNum(sender)).replace('@N', hit.name);
+          console.log(`😂 savage reply (${hit.name}): ${senderNum(sender)} in group`);
           await sock.sendMessage(chatId, { text: line, mentions: [sender] }).catch(() => {});
           return;
         }
