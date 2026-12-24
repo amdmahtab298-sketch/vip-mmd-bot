@@ -502,10 +502,15 @@ async function enforceStickerBan(sock, msg, chatId, sender, banned, knownHash, i
             console.log(`⛔ sticker REMOVE: ${senderNum(sender)} — 24h BAN`);
             await addBan24(chatId, sender, 'Banned sticker baar-baar bhejna');
           } else {
-            await sock.sendMessage(chatId, {
-              text: `⚠️ @${senderNum(sender)} ko banned sticker baar-baar bhejne par remove karna tha, lekin bot is group me admin nahi hai. Koi admin inhe group se hata de.`,
-              mentions: [sender],
-            }).catch(() => {});
+            await addBan24(chatId, sender, 'Banned sticker baar-baar bhejna');
+        const fk2 = chatId + ':' + senderNum(sender);
+        if (Date.now() - (removeAttemptAt.get(fk2) || 0) > 60000) {
+          removeAttemptAt.set(fk2, Date.now());
+          await sock.sendMessage(chatId, {
+            text: `⚠️ @${senderNum(sender)} ko remove karna tha, lekin is baar remove nahi ho paya. Ye number *24 ghante* ke liye BAN list me daal diya gaya hai — koi admin inhe group se hata de, wapas add hua to bot turant phir remove kar dega.`,
+            mentions: [sender],
+          }).catch(() => {});
+        }
             console.log(`⛔ sticker remove FAIL (bot admin nahi): ${senderNum(sender)}`);
           }
         }
@@ -616,6 +621,7 @@ async function loadBan24() {
   } catch { /* na mile to khaali */ }
 }
 async function saveBan24() { try { if (KV.kv) await KV.kv.set('ban24', ban24.filter((e) => Date.now() - e.at < 24 * 3600 * 1000)); } catch {} }
+store.ban24 = ban24; store.saveBan24 = saveBan24; store.loadBan24 = loadBan24; // .unban/.resetwarn ke liye
 async function addBan24(chatId, sender, reason) {
   await loadBan24();
   const num = senderNum(sender);
@@ -629,8 +635,24 @@ async function addBan24(chatId, sender, reason) {
 // status 200 mile tabhi removed maano. Pehle ek hi roop try hota tha aur
 // promise resolve hote hi removed maan lete the — message jaata tha, banda
 // group me reh jata tha (user ki shikayat 2026-12-24).
+const removeAttemptAt = new Map(); // ek hi member par 60s me dobara removal-message nahi
 async function removeMember(sock, chatId, forms) {
-  const list = [...new Set((forms || []).filter(Boolean))];
+  let list = [...new Set((forms || []).filter(Boolean))];
+  // Group ki taaza list se member ki EXACT server-pehchan (id/lid/phoneNumber)
+  // nikaalo — message se aayi pehchan kabhi-kabhi server wali se match nahi
+  // karti, tab remove fail hota tha aur bot jhooth bolta tha "main admin nahi
+  // hoon" jabki wo admin tha (user ki screenshot shikayat 2026-12-24)
+  try {
+    const md = await sock.groupMetadata(chatId);
+    const nums = new Set(list.map((j) => senderNum(j)));
+    const meNum = (sock.user?.id || '').split('@')[0].split(':')[0];
+    const meLid = (sock.user?.lid || '').split('@')[0].split(':')[0];
+    const me = (md.participants || []).find((p) => [p.id, p.lid, p.phoneNumber].some((j) => j && (senderNum(j) === meNum || senderNum(j) === meLid)));
+    console.log(`⛔ remove check: bot admin=${me ? (me.admin || 'nahi') : 'member-list me nahi mila'}`);
+    const target = (md.participants || []).find((p) => [p.id, p.lid, p.phoneNumber].some((j) => j && (list.includes(j) || nums.has(senderNum(j)))));
+    if (target) list = [...new Set([target.id, target.lid, target.phoneNumber, ...list].filter(Boolean))];
+    else console.log('⛔ remove check: member group list me nahi mila (shayad pehle hi nikal gaya)');
+  } catch (e) { console.log('⛔ remove metadata fail:', e.message); }
   for (const jid of list) {
     try {
       const res = await sock.groupParticipantsUpdate(chatId, [jid], 'remove');
@@ -688,10 +710,15 @@ async function applyAbuseHit(sock, msg, chatId, sender, idKey) {
         console.log(`⛔ abuse REMOVE + 24h BAN: ${senderNum(sender)}`);
       } else {
         // Bot group admin nahi hai — remove nahi ho paya; admins ko khabar
-        await sock.sendMessage(chatId, {
-          text: `⚠️ @${senderNum(sender)} ko gaali par remove karna tha, lekin bot is group me admin nahi hai. Koi admin inhe group se hata de.`,
-          mentions: [sender],
-        }).catch(() => {});
+        await addBan24(chatId, sender, 'Gaali-galoj (aakhri warning ke baad bhi)');
+        const fk2 = chatId + ':' + senderNum(sender);
+        if (Date.now() - (removeAttemptAt.get(fk2) || 0) > 60000) {
+          removeAttemptAt.set(fk2, Date.now());
+          await sock.sendMessage(chatId, {
+            text: `⚠️ @${senderNum(sender)} ko remove karna tha, lekin is baar remove nahi ho paya. Ye number *24 ghante* ke liye BAN list me daal diya gaya hai — koi admin inhe group se hata de, wapas add hua to bot turant phir remove kar dega.`,
+            mentions: [sender],
+          }).catch(() => {});
+        }
         console.log(`⛔ abuse remove FAIL (bot admin nahi): ${senderNum(sender)}`);
       }
     } else {
@@ -762,10 +789,15 @@ async function applyBiharHit(sock, msg, chatId, sender, idKey) {
         await addBan24(chatId, sender, 'Bihar ke baare me galat/mazak wali baat');
         console.log(`⛔ bihar-guard REMOVE + 24h BAN: ${senderNum(sender)}`);
       } else {
-        await sock.sendMessage(chatId, {
-          text: `⚠️ @${senderNum(sender)} ko Bihar ke baare me galat bolne par remove karna tha, lekin bot is group me admin nahi hai. Koi admin inhe group se hata de.`,
-          mentions: [sender],
-        }).catch(() => {});
+        await addBan24(chatId, sender, 'Bihar ke baare me galat/mazak wali baat');
+        const fk2 = chatId + ':' + senderNum(sender);
+        if (Date.now() - (removeAttemptAt.get(fk2) || 0) > 60000) {
+          removeAttemptAt.set(fk2, Date.now());
+          await sock.sendMessage(chatId, {
+            text: `⚠️ @${senderNum(sender)} ko remove karna tha, lekin is baar remove nahi ho paya. Ye number *24 ghante* ke liye BAN list me daal diya gaya hai — koi admin inhe group se hata de, wapas add hua to bot turant phir remove kar dega.`,
+            mentions: [sender],
+          }).catch(() => {});
+        }
         console.log(`⛔ bihar-guard remove FAIL (bot admin nahi): ${senderNum(sender)}`);
       }
     } else {
@@ -834,10 +866,15 @@ async function applyAdminHit(sock, msg, chatId, sender, idKey) {
         await addBan24(chatId, sender, 'Admin ke baare me bura/mazak wali baat');
         console.log(`⛔ admin-guard REMOVE + 24h BAN: ${senderNum(sender)}`);
       } else {
-        await sock.sendMessage(chatId, {
-          text: `⚠️ @${senderNum(sender)} ko admin ke baare me baar-baar bura bolne par remove karna tha, lekin bot is group me admin nahi hai. Koi admin inhe group se hata de.`,
-          mentions: [sender],
-        }).catch(() => {});
+        await addBan24(chatId, sender, 'Admin ke baare me bura/mazak wali baat');
+        const fk2 = chatId + ':' + senderNum(sender);
+        if (Date.now() - (removeAttemptAt.get(fk2) || 0) > 60000) {
+          removeAttemptAt.set(fk2, Date.now());
+          await sock.sendMessage(chatId, {
+            text: `⚠️ @${senderNum(sender)} ko remove karna tha, lekin is baar remove nahi ho paya. Ye number *24 ghante* ke liye BAN list me daal diya gaya hai — koi admin inhe group se hata de, wapas add hua to bot turant phir remove kar dega.`,
+            mentions: [sender],
+          }).catch(() => {});
+        }
         console.log(`⛔ admin-guard remove FAIL (bot admin nahi): ${senderNum(sender)}`);
       }
     } else {
@@ -1066,11 +1103,16 @@ async function handleOne(sock, msg) {
                 await addBan24(chatId, sender, 'Spam/flood (aakhri warning ke baad bhi)');
                 console.log(`⛔ flood REMOVE + 24h BAN: ${senderNum(sender)}`);
               } else {
-                await sock.sendMessage(chatId, {
-                  text: `⚠️ @${senderNum(sender)} ko spam par remove karna tha, lekin bot is group me admin nahi hai. Koi admin inhe group se hata de.`,
-                  mentions: [sender],
-                }).catch(() => {});
-                console.log(`⛔ flood remove FAIL (bot admin nahi): ${senderNum(sender)}`);
+                await addBan24(chatId, sender, 'Spam/flood (aakhri warning ke baad bhi)');
+                const fk = chatId + ':' + senderNum(sender);
+                if (Date.now() - (removeAttemptAt.get(fk) || 0) > 60000) {
+                  removeAttemptAt.set(fk, Date.now());
+                  await sock.sendMessage(chatId, {
+                    text: `⚠️ @${senderNum(sender)} ko spam par remove karna tha, lekin is baar remove nahi ho paya. Ye number *24 ghante* ke liye BAN list me daal diya gaya hai — koi admin inhe group se hata de, wapas add hua to bot turant phir remove kar dega.`,
+                    mentions: [sender],
+                  }).catch(() => {});
+                }
+                console.log(`⛔ flood remove FAIL: ${senderNum(sender)} (24h ban list me daal diya)`);
               }
             } else {
               await sock.sendMessage(chatId, {

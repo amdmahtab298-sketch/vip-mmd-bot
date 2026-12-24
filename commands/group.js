@@ -275,7 +275,7 @@ module.exports = [
   },
   {
     name: 'antiabuse', aliases: ['nogaali'], category: 'Group',
-    desc: 'Gaali-galoj auto-delete + warning; 3rd gaali par group se remove (default ON). AI pehchan: .antiabuse ai on/off', usage: '.antiabuse on/off',
+    desc: 'Gaali-galoj auto-delete + AAKHRI warning; dusri gaali par REMOVE + 24 ghante BAN (default ON). AI pehchan: .antiabuse ai on/off', usage: '.antiabuse on/off',
     groupOnly: true, adminOnly: true,
     run: async (ctx) => {
       const { args, chatId, store, reply } = ctx;
@@ -287,7 +287,7 @@ module.exports = [
         } else if (args[1] === 'on') {
           store.aiAbuseOff.delete(chatId);
           await KV.persistSet('settings:aiAbuseOff', store.aiAbuseOff);
-          await reply('🤖 AI gaali-pehchan ON! List me na ho, tab bhi Gemini gaali pehchan kar delete + warning dega (3rd gaali = remove).');
+          await reply('🤖 AI gaali-pehchan ON! List me na ho, tab bhi Gemini gaali pehchan kar delete + aakhri warning dega (dusri gaali = REMOVE + 24 ghante BAN).');
         } else {
           await reply(store.aiAbuseOff.has(chatId)
             ? '🤖 AI gaali-pehchan abhi OFF hai. ON karne ke liye: .antiabuse ai on'
@@ -300,11 +300,11 @@ module.exports = [
         await reply('🚫 Anti-abuse OFF! Ab gaali wale message delete nahi honge.');
       } else if (args[0] === 'on') {
         store.antiabuseOff.delete(chatId);
-        await reply('🚫 Anti-abuse ON! Gaali wala message auto-delete hoga + warning milegi; *3rd gaali par member group se remove* ho jayega (bot ka group admin hona zaroori hai).');
+        await reply('🚫 Anti-abuse ON! Gaali wala message auto-delete hoga + AAKHRI warning milegi; *dusri gaali par member REMOVE + 24 ghante BAN* ho jayega (bot ka group admin hona zaroori hai).');
       } else {
         await reply(store.antiabuseOff.has(chatId)
           ? '🚫 Anti-abuse abhi OFF hai. ON karne ke liye: .antiabuse on'
-          : '🚫 Anti-abuse abhi ON hai (default) — gaali = delete + warning, 3rd gaali = group se remove. Band karne ke liye: .antiabuse off');
+          : '🚫 Anti-abuse abhi ON hai (default) — gaali = delete + aakhri warning, dusri gaali = REMOVE + 24 ghante BAN. Band karne ke liye: .antiabuse off');
       }
     }
   },
@@ -324,8 +324,32 @@ module.exports = [
       let cleared = 0;
       for (const m of maps) for (const k of keys) if (m.delete(k)) cleared++;
       if (store.saveWarnCounters) store.saveWarnCounters();
-      if (cleared) await reply(`✅ Saari warnings saaf kar di gayi (${cleared} counter reset). Ab uski ginati 0 se shuru hogi.`);
+      // 24h BAN bhi saaf karo (2026-12-24)
+      let banCleared = false;
+      if (store.loadBan24) await store.loadBan24();
+      if (Array.isArray(store.ban24)) {
+        const i = store.ban24.findIndex((x) => x.chatId === chatId && x.num === num);
+        if (i >= 0) { store.ban24.splice(i, 1); banCleared = true; if (store.saveBan24) await store.saveBan24(); }
+      }
+      if (cleared || banCleared) await reply(`✅ Saari warnings saaf kar di gayi (${cleared} counter reset)${banCleared ? ' + 24 ghante wala BAN bhi hata diya' : ''}. Ab uski ginati 0 se shuru hogi.`);
       else await reply('ℹ️ Is member ki koi warning nahi hai.');
+    }
+  },
+  {
+    name: 'unban', aliases: [], category: 'Group',
+    desc: 'Kisi member ka 24 ghante wala BAN hatao (phir use add kar sakte ho)', usage: '.unban @user',
+    groupOnly: true, adminOnly: true,
+    run: async (ctx) => {
+      const { msg, args, chatId, store, reply } = ctx;
+      const target = targetFrom(msg, args);
+      if (!target) { await reply('❌ Kiska BAN hataun? .unban @user'); return; }
+      const num = String(target).split('@')[0].split(':')[0];
+      if (store.loadBan24) await store.loadBan24();
+      const i = Array.isArray(store.ban24) ? store.ban24.findIndex((x) => x.chatId === chatId && x.num === num) : -1;
+      if (i < 0) { await reply('ℹ️ Is number par 24 ghante wala BAN nahi hai.'); return; }
+      store.ban24.splice(i, 1);
+      if (store.saveBan24) await store.saveBan24();
+      await reply(`✅ @${num} ka 24 ghante wala BAN hata diya gaya. Ab use group me add kar sakte ho.`);
     }
   },
   {
@@ -446,7 +470,7 @@ module.exports = [
   },
   {
     name: 'biharguard', aliases: [], category: 'Group',
-    desc: 'Bihar/Bihariyon ke baare me galat baat AI (Gemini) pakdega — delete + warning; 3 warning ke baad group se remove (default ON)', usage: '.biharguard on/off',
+    desc: 'Bihar/Bihariyon ke baare me galat baat AI (Gemini) pakdega — delete + AAKHRI warning; dusri baar REMOVE + 24 ghante BAN (default ON)', usage: '.biharguard on/off',
     groupOnly: true, adminOnly: true,
     run: async (ctx) => {
       const { args, chatId, store, reply } = ctx;
@@ -457,11 +481,11 @@ module.exports = [
       } else if (args[0] === 'on') {
         store.biharOff.delete(chatId);
         await KV.persistSet('settings:biharOff', store.biharOff);
-        await reply('🛡️ Bihar-Guard ON! Bihar/Bihariyon ke baare me galat ya mazak wali baat AI pakdega — delete + warning; *3 warning ke baad member group se remove* ho jayega (bot ka group admin hona zaroori hai).');
+        await reply('🛡️ Bihar-Guard ON! Bihar/Bihariyon ke baare me galat ya mazak wali baat AI pakdega — delete + AAKHRI warning; *dusri baar member REMOVE + 24 ghante BAN* ho jayega (bot ka group admin hona zaroori hai).');
       } else {
         await reply(store.biharOff.has(chatId)
           ? '🛡️ Bihar-Guard abhi OFF hai. ON karne ke liye: .biharguard on'
-          : '🛡️ Bihar-Guard abhi ON hai (default) — Bihar ke baare me galat baat = AI delete + warning, 3 warning ke baad = group se remove. Band karne ke liye: .biharguard off');
+          : '🛡️ Bihar-Guard abhi ON hai (default) — Bihar ke baare me galat baat = AI delete + aakhri warning, dusri baar = REMOVE + 24 ghante BAN. Band karne ke liye: .biharguard off');
       }
     }
   },
@@ -499,7 +523,7 @@ module.exports = [
       } else {
         store.floodOff.delete(chatId);
         await KV.persistSet('settings:floodOff', store.floodOff);
-        await reply('🛡️ Flood guard ON! (waise ye default hi ON rehta hai)\n10 second me 7+ message = warning, teesri warning = group se REMOVE.');
+        await reply('🛡️ Flood guard ON! (waise ye default hi ON rehta hai)\n10 second me 4+ message / 3+ sticker = aakhri warning, dusri baar spam = REMOVE + 24 ghante BAN.');
       }
     }
   },
