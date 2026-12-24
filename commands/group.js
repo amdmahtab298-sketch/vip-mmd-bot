@@ -557,13 +557,34 @@ module.exports = [
       // IST hafte ki pehchan (Monday se shuru) — index.js ke weekKeyStr jaisi
       const d = new Date(Date.now() + 5.5 * 3600 * 1000);
       const mon = new Date(d.getTime() - ((d.getUTCDay() + 6) % 7) * 86400000);
-      const wk = mon.getUTCFullYear() + '-' + String(mon.getUTCMonth() + 1).padStart(2, '0') + '-' + String(mon.getUTCDate()).padStart(2, '0');
-      let best = null;
-      for (const [k, v] of pMap) if (v.week === wk && (v.weekP || 0) > 0 && (!best || v.weekP > best.v.weekP)) best = { k, v };
+      const keyOf = (dt) => dt.getUTCFullYear() + '-' + String(dt.getUTCMonth() + 1).padStart(2, '0') + '-' + String(dt.getUTCDate()).padStart(2, '0');
+      const wk = keyOf(mon);
+      const prevWk = keyOf(new Date(mon.getTime() - 7 * 86400000));
+      // Monday ko .champion ka matlab hai Sunday wala miss hua elaan — isliye
+      // Monday ko pichhle hafte ke points dekho, naye hafte ke nahi (2026-12-21
+      // fix: pehle Monday ko chalane par "points nahi hain" aa jata tha, kyunki
+      // hafta badal chuka hota tha). Baaki din current hafta, aur current me
+      // kuch na mile to pichhla hafta fallback.
+      // Points do jagah mil sakte hain: v.week/weekP (abhi tak rollover nahi
+      // hua) ya v.prevWeek/prevWeekP (index.js rollover par archive karta hai).
+      const bestFor = (targetWk) => {
+        let best = null;
+        for (const [k, v] of pMap) {
+          if (k === '9779714313486') continue;
+          const pts = v.week === targetWk ? (v.weekP || 0)
+            : v.prevWeek === targetWk ? (v.prevWeekP || 0) : 0;
+          if (pts > 0 && (!best || pts > best.pts)) best = { k, v, pts };
+        }
+        return best;
+      };
+      const isMonday = d.getUTCDay() === 1;
+      let best = bestFor(isMonday ? prevWk : wk);
+      let label = isMonday ? 'Pichhle hafte' : 'Is hafte';
+      if (!best && !isMonday) { best = bestFor(prevWk); label = 'Pichhle hafte'; }
       if (!best) { await reply('👑 Is hafte ke points abhi kisi ke paas nahi hain — champion ka elaan nahi ho sakta. Group me active raho, points kamao!'); return; }
       const dispK = store.lidToPhone.get(best.k) || best.k;
       await sock.sendMessage(chatId, {
-        text: `👑 *HAFTA CHAMPION* 👑\n\nIs hafte ke sabse active member hain @${dispK} — *${best.v.weekP} points* ke saath! 🎉\nBadhai ho champion! Kal se naya hafta, nayi race — sabko mauka hai! 💪`,
+        text: `👑 *HAFTA CHAMPION* 👑\n\n${label} ke sabse active member hain @${dispK} — *${best.pts} points* ke saath! 🎉\nBadhai ho champion! Naya hafta, nayi race — sabko mauka hai! 💪`,
         mentions: [dispK + '@s.whatsapp.net'],
       });
     }
