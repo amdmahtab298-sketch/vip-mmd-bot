@@ -1668,7 +1668,11 @@ async function startSock() {
         const tsRaw = m.messageTimestamp;
         const ts = typeof tsRaw === 'number' ? tsRaw
           : (tsRaw && typeof tsRaw.toNumber === 'function' ? tsRaw.toNumber() : parseInt(tsRaw || '0', 10));
-        if (!(ts && (nowSec - ts) < 120)) return false;
+        // 600s tak taaza maano (2026-12-24): deploy/restart ke 1-2 minute ke
+        // gap me aaya message append kist me aata hai — 120s wali seema se
+        // gaali wala message bach gaya tha (user ki screenshot 10:06).
+        // Duplicate seenMsgIds rokta hai, purani history par haath nahi lagega.
+        if (!(ts && (nowSec - ts) < 600)) return false;
         if (!m.key.fromMe) return true;
         // Owner ke apne command kabhi-kabhi append kist me hi aate hain —
         // taaza command hon to process karo (seenMsgIds duplicate rokega);
